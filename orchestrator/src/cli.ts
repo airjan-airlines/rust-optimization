@@ -9,7 +9,13 @@ import { DEFAULT_OPTIONS } from "./run.ts";
 import { serve, startRun } from "./server.ts";
 import { Store } from "./store.ts";
 import { ensureVlab, kaniVersions } from "./vlab.ts";
-import { CORPUS } from "./paths.ts";
+import { CORPUS, ROOT } from "./paths.ts";
+import { DEFAULT_EFFORT, DEFAULT_MODEL } from "./proposers/openai.ts";
+
+// .env in the repo root (OPENAI_API_KEY, optional OPENAI_MODEL / OPENAI_EFFORT).
+try {
+  process.loadEnvFile(path.join(ROOT, ".env"));
+} catch {}
 
 const { values: v, positionals } = parseArgs({
   allowPositionals: true,
@@ -23,6 +29,7 @@ const { values: v, positionals } = parseArgs({
     cases: { type: "string" },
     proposer: { type: "string" },
     model: { type: "string" },
+    effort: { type: "string" },
     temperature: { type: "string" },
     quiet: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
@@ -41,8 +48,9 @@ flags (defaults in brackets):
   --kani-timeout S   per harness, per solver [${DEFAULT_OPTIONS.kaniTimeoutSec}]
   --cases N          property-test cases [${DEFAULT_OPTIONS.proptestCases}]
   --proposer NAME    openai | scripted [${DEFAULT_OPTIONS.proposer}]
-  --model ID         LLM model id
-  --temperature T    LLM temperature
+  --model ID         OpenAI model id [${DEFAULT_MODEL}]
+  --effort E         reasoning effort: low|medium|high|xhigh|max [${DEFAULT_EFFORT}]
+  --temperature T    only used with --effort none (reasoning models reject it otherwise)
   --port N           server port [8787]`;
 
 const num = (s: string | undefined) => (s === undefined ? undefined : Number(s));
@@ -56,7 +64,8 @@ const opts: RunOptions = Object.fromEntries(
     kaniTimeoutSec: num(v["kani-timeout"]),
     proptestCases: num(v.cases),
     proposer: v.proposer,
-    model: v.model ?? process.env.OPENAI_MODEL,
+    model: v.model ?? process.env.OPENAI_MODEL ?? DEFAULT_MODEL,
+    reasoningEffort: v.effort ?? process.env.OPENAI_EFFORT ?? DEFAULT_EFFORT,
     temperature: num(v.temperature),
   }).map(([k, x]) => [k, x ?? (DEFAULT_OPTIONS as any)[k]]),
 ) as RunOptions;
@@ -75,7 +84,7 @@ function short(e: Event): string | null {
       return `${a}  ${e.ok ? "✓" : "✗"} ${e.stage}${e.fn ? `[${e.fn}]` : ""} ${e.ms}ms${extra}`;
     }
     case "decision": return `${a}→ ${e.action.toUpperCase()}: ${e.reason}${e.edgeCaseGap ? `\n   note: ${e.edgeCaseGap}` : ""}`;
-    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}  proof ${f.proofMs}ms`).join("\n")}`;
+    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}${f.changed === false ? " (unchanged)" : ""}  proof ${f.proofMs}ms`).join("\n")}`;
     default: return null;
   }
 }

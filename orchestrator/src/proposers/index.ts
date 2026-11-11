@@ -12,9 +12,7 @@ export async function makeProposer(opts: RunOptions, corpusId?: string): Promise
     return ScriptedProposer.forCorpusCase(dir);
   }
   if (opts.proposer === "openai") {
-    const modPath = "./openai.ts";
-    const { OpenAIProposer } = await import(modPath).catch(() => ({ OpenAIProposer: null as any }));
-    if (!OpenAIProposer) throw new Error("the OpenAI proposer is not built yet (phase 4); use --proposer scripted");
+    const { OpenAIProposer } = await import("./openai.ts");
     return new OpenAIProposer(opts);
   }
   throw new Error(`unknown proposer \`${opts.proposer}\``);

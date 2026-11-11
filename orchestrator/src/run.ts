@@ -107,6 +107,8 @@ export class Run {
   private refNs = new Map<string, number>();
   private bestNs = new Map<string, number>();
   private proofMs = new Map<string, number>();
+  /** Functions an accepted attempt actually changed (unchanged ones keep speedup 1). */
+  private changedFns = new Set<string>();
   private bestCode = "";
   private bestBench: BenchFn[] | null = null;
   private bestAttempt: number | null = null;
@@ -114,9 +116,12 @@ export class Run {
 
   private summaryFns() {
     return this.entries.map((e) => {
+      // Reference and final timings come from the same benchmark binary (the last accepted
+      // attempt), so build-to-build layout noise does not show up as a fake speedup.
       const r = this.refNs.get(e.name) ?? null;
-      const f = this.bestNs.get(e.name) ?? r;
-      return { fn: e.name, refNs: r, finalNs: f, speedup: r && f ? r / f : null, proofMs: this.proofMs.get(e.name) ?? 0 };
+      const changed = this.changedFns.has(e.name);
+      const f = changed ? this.bestNs.get(e.name) ?? r : r;
+      return { fn: e.name, refNs: r, finalNs: f, speedup: r && f ? r / f : null, proofMs: this.proofMs.get(e.name) ?? 0, changed };
     });
   }
 
@@ -192,7 +197,7 @@ export class Run {
     this.emit({ t: "attempt_started", attempt });
     const decide = (action: Decision, reason: string, extra: Partial<AttemptRecord> & { edgeCaseGap?: string } = {}): AttemptRecord => {
       this.emit({ t: "decision", attempt, action, reason, failedStage: extra.failedStage, edgeCaseGap: extra.edgeCaseGap });
-      return { attempt, strategy: proposal?.strategy ?? "", edgeCases: proposal?.edge_cases_considered ?? [], verdict: action, reason, failedStage: extra.failedStage, counterexample: extra.counterexample, code: proposal?.code ?? "" };
+      return { attempt, strategy: proposal?.strategy ?? "", edgeCases: proposal?.edge_cases_considered ?? [], verdict: action, reason, failedStage: extra.failedStage, counterexample: extra.counterexample, feedback: extra.feedback, code: proposal?.code ?? "" };
     };
     let proposal: Awaited<ReturnType<Proposer["propose"]>> | null = null;
 
@@ -215,7 +220,7 @@ export class Run {
       this.emit({ t: "stage_result", attempt, stage: "llm", ok: false, ms: Date.now() - tl, detail: { kind: "llm", error: String((e as Error).message ?? e), model: this.proposer.model } });
       return decide("retry", `The model did not return a valid proposal: ${(e as Error).message}`, { failedStage: "llm" });
     }
-    this.emit({ t: "stage_result", attempt, stage: "llm", ok: true, ms: Date.now() - tl, detail: { kind: "llm", model: this.proposer.model } });
+    this.emit({ t: "stage_result", attempt, stage: "llm", ok: true, ms: Date.now() - tl, detail: { kind: "llm", model: this.proposer.model, usage: (this.proposer as any).usage ? { ...(this.proposer as any).usage } : undefined } });
     const prev = this.history.length ? this.history[this.history.length - 1].code || this.bestCode : reference;
     this.emit({
       t: "llm_proposal",
@@ -235,7 +240,8 @@ export class Run {
     this.emit({ t: "stage_result", attempt, stage: "guard", ok: g.ok, ms: Date.now() - ts, detail: { kind: "guard", violations: g.violations } });
     if (!g.ok) {
       const v = g.violations.slice(0, 5).map((x: any) => `line ${x.line}: [${x.rule}] ${x.msg}`).join("; ");
-      return decide("retry", `Rejected by guardrails: ${v}`, { failedStage: "guard" });
+      const all = g.violations.map((x: any) => `- line ${x.line} [${x.rule}]: ${x.msg}`).join("\n");
+      return decide("retry", `Rejected by guardrails: ${v}`, { failedStage: "guard", feedback: all });
     }
 
     // 3. compile
@@ -245,7 +251,8 @@ export class Run {
     this.emit({ t: "stage_result", attempt, stage: "compile", ok: b.ok, ms: Date.now() - ts, detail: { kind: "compile", errors: b.errors } });
     if (!b.ok) {
       const first = b.errors[0];
-      return decide("retry", `Compile error${first?.line ? ` at line ${first.line}` : ""}: ${first?.msg ?? "unknown"}`, { failedStage: "compile" });
+      const rendered = (b.errors as any[]).map((x) => x.rendered || x.msg).join("\n").slice(0, 4000);
+      return decide("retry", `Compile error${first?.line ? ` at line ${first.line}` : ""}: ${first?.msg ?? "unknown"}`, { failedStage: "compile", feedback: rendered });
     }
 
     // 4. property tests (one run covers every pub fn; one result per fn)
@@ -282,7 +289,8 @@ export class Run {
       this.emit({ t: "stage_result", attempt, stage: "bench", fn: e.name, ok: fnOk, ms: bms, detail: { ...benchDetail, perFn: r ? [r] : [] } });
     }
     if (!bench.faster) {
-      return decide("reject_slower", `Not faster than the current best: ${bench.reason}.`, { failedStage: "bench" });
+      const table = (bench.perFn as any[]).map((x) => `- ${x.fn}: best ${x.bestNs?.toFixed(3)} ns, yours ${x.candNs?.toFixed(3)} ns (${x.changed === false ? "unchanged" : `${x.gainPct > 0 ? "+" : ""}${x.gainPct}%`})`).join("\n");
+      return decide("reject_slower", `Not faster than the current best: ${bench.reason}.`, { failedStage: "bench", feedback: table });
     }
 
     // 6. Kani equivalence proof, one harness per pub fn
@@ -305,7 +313,8 @@ export class Run {
               : d.verdict === "vacuous"
                 ? `The proof for \`${e.name}\` was vacuous: ${d.reason ?? ""}`
                 : `Kani error on \`${e.name}\`: ${(d.reason ?? "").slice(0, 400)}`;
-        return decide("retry", why, { failedStage: "kani", counterexample: c, edgeCaseGap: c ? edgeCaseGap(c, proposal.edge_cases_considered) : undefined });
+        const failedChecks = (d.checks ?? []).filter((k) => k.status === "FAILURE").map((k) => `- ${k.property}${k.line ? ` (${k.file?.split("/").pop()}:${k.line})` : ""}`).join("\n");
+        return decide("retry", why, { failedStage: "kani", counterexample: c, feedback: [d.reason, failedChecks].filter(Boolean).join("\n"), edgeCaseGap: c ? edgeCaseGap(c, proposal.edge_cases_considered) : undefined });
       }
     }
 
@@ -314,7 +323,11 @@ export class Run {
     this.bestCode = proposal.code;
     this.bestBench = bench.perFn;
     this.bestAttempt = attempt;
-    for (const r of bench.perFn as BenchFn[]) this.bestNs.set(r.fn, r.candNs);
+    for (const r of bench.perFn as BenchFn[]) {
+      this.bestNs.set(r.fn, r.candNs);
+      this.refNs.set(r.fn, r.refNs);
+      if (r.changed !== false) this.changedFns.add(r.fn);
+    }
     for (const [i, e] of this.entries.entries()) this.proofMs.set(e.name, (this.proofMs.get(e.name) ?? 0) + (proofs[i]?.solveMs ?? 0));
     return decide("accept", `Proved equivalent for every input within the bounds, and faster (${bench.reason.replace(/^faster: /, "")}).`);
   }

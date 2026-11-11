@@ -112,6 +112,8 @@ export type RunOptions = {
   proptestCases: number;
   proposer: string;
   model?: string;
+  /** OpenAI reasoning effort: low | medium | high | xhigh | max (model-dependent). */
+  reasoningEffort?: string;
   temperature?: number;
 };
 
@@ -121,6 +123,8 @@ export type RunSummaryFn = {
   finalNs: number | null;
   speedup: number | null;
   proofMs: number;
+  /** false when no accepted attempt changed this function. */
+  changed?: boolean;
 };
 
 export type RunSummary = {
@@ -163,5 +167,7 @@ export type AttemptRecord = {
   failedStage?: Stage;
   reason: string;
   counterexample?: Counterexample;
+  /** Longer tool output for the model: all violations, compiler errors, bench table. */
+  feedback?: string;
   code: string;
 };
