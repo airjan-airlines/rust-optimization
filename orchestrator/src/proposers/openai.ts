@@ -4,7 +4,7 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import type { Proposal, RunOptions } from "../../../shared/events.ts";
-import { PROPOSAL_SCHEMA, SYSTEM_PROMPT, userPrompt } from "../prompt.ts";
+import { PROPOSAL_SCHEMA, systemPrompt, userPrompt } from "../prompt.ts";
 import type { ProposeContext, Proposer } from "./types.ts";
 
 export const DEFAULT_MODEL = "gpt-6-astra";
@@ -76,7 +76,7 @@ export class OpenAIProposer implements Proposer {
     const note = prevErr ? `\n\nYour previous reply could not be used (${String((prevErr as Error).message).slice(0, 300)}). Reply again with valid JSON matching the schema.` : "";
     const req: any = {
       model: this.model,
-      instructions: SYSTEM_PROMPT,
+      instructions: systemPrompt(this.opts.style),
       input: input + note,
       reasoning: { effort: this.effort, ...(this.summaries ? { summary: "auto" } : {}) },
       text: { format: { type: "json_schema", name: "proposal", strict: true, schema: PROPOSAL_SCHEMA } },

@@ -224,7 +224,7 @@ function OptionsPanel({ opts, set }: { opts: Partial<RunOptions>; set: <K extend
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold">
         Run settings
         <span className="ml-1 text-xs font-normal text-ink-3">
-          {opts.proposer === "scripted" ? "scripted" : opts.model} · {opts.maxAttempts} attempts
+          {opts.proposer === "scripted" ? "scripted" : opts.model}{opts.proposer !== "scripted" && opts.style === "bold" ? " · bold" : ""} · {opts.maxAttempts} attempts
         </span>
         <ChevronDown size={14} className="ml-auto text-ink-3 transition-transform group-open:rotate-180" />
       </summary>
@@ -241,6 +241,13 @@ function OptionsPanel({ opts, set }: { opts: Partial<RunOptions>; set: <K extend
             <label className="flex items-center justify-between gap-3 text-xs">
               <span className="text-ink-2">Model</span>
               <input value={opts.model ?? ""} onChange={(e) => set("model", e.target.value)} className="w-40 rounded-md border border-line bg-bg px-2 py-1 font-mono text-ink outline-none" />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-xs">
+              <span className="text-ink-2">Prompt style</span>
+              <select value={opts.style ?? "default"} onChange={(e) => set("style", e.target.value as RunOptions["style"])} className="rounded-md border border-line bg-bg px-2 py-1 text-ink outline-none">
+                <option value="default">Careful (default)</option>
+                <option value="bold">Bold: big, risky wins</option>
+              </select>
             </label>
             <label className="flex items-center justify-between gap-3 text-xs">
               <span className="text-ink-2">Reasoning effort</span>

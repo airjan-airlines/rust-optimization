@@ -93,6 +93,7 @@ function SetupStrip({ run }: { run: RunState }) {
       {run.options && (
         <div className="ml-auto flex items-center gap-1.5 text-xs text-ink-3">
           <Workflow size={13} />
+          {run.options.style === "bold" && run.options.proposer !== "scripted" && <Badge tone="warn" className="mr-1 text-[10.5px]">bold prompt</Badge>}
           budget {run.options.maxAttempts} · plateau {run.options.plateau || "off"} · gain ≥ {run.options.minGainPct}%
         </div>
       )}

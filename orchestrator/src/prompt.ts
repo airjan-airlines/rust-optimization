@@ -69,6 +69,24 @@ How to work:
 - Return the WHOLE module in "code": every pub fn, plus any helpers it needs. Plain Rust source, no
   markdown fences.`;
 
+/** Appended to the system prompt with `--style bold`. Asks for ambition, never for wrong code. */
+export const BOLD_STYLE = `
+
+Style for this run: BOLD.
+- Go for big wins: aim for 2x or more on at least one function, not a few percent. Small tweaks are
+  not interesting here.
+- Prefer aggressive restructurings over polishing: lookup tables, branchless bit tricks, reading or
+  writing several bytes at once (from_le_bytes / to_le_bytes on fixed-size chunks), fast paths for the
+  common case with a fallback for the rest, unrolling, removing loops entirely.
+- Risky tricks are welcome. Every attempt is checked by property tests and a Kani proof, and if you get
+  an edge case wrong you will get the exact failing input back on the next turn, so a failed attempt is
+  cheap. Do not water an idea down to make it safer; make it as correct as you can, then ship it.
+- Still follow every rule above; a guardrail violation wastes an attempt without teaching anything.`;
+
+export function systemPrompt(style?: string): string {
+  return style === "bold" ? SYSTEM_PROMPT + BOLD_STYLE : SYSTEM_PROMPT;
+}
+
 function fmtBench(b: BenchFn[] | null): string {
   if (!b || b.length === 0) return "(not benchmarked yet: the current best IS the reference)";
   return b.map((x) => `- ${x.fn}: reference ${x.refNs.toFixed(2)} ns/call, best ${x.candNs.toFixed(2)} ns/call`).join("\n");

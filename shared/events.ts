@@ -115,6 +115,8 @@ export type RunOptions = {
   /** OpenAI reasoning effort: low | medium | high | xhigh | max (model-dependent). */
   reasoningEffort?: string;
   temperature?: number;
+  /** Prompt style: "default" (careful) or "bold" (asks for big, risky wins; the verifier catches mistakes). */
+  style?: "default" | "bold";
 };
 
 export type RunSummaryFn = {

@@ -33,6 +33,7 @@ const { values: v, positionals } = parseArgs({
     model: { type: "string" },
     effort: { type: "string" },
     temperature: { type: "string" },
+    style: { type: "string" },
     quiet: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -52,6 +53,7 @@ flags (defaults in brackets):
   --proposer NAME    openai | scripted [${DEFAULT_OPTIONS.proposer}]
   --model ID         OpenAI model id [${DEFAULT_MODEL}]
   --effort E         reasoning effort: low|medium|high|xhigh|max [${DEFAULT_EFFORT}]
+  --style S          prompt style: default | bold (ask for big, risky wins) [default]
   --temperature T    only used with --effort none (reasoning models reject it otherwise)
   --port N           server port [8787]`;
 
@@ -69,8 +71,14 @@ const opts: RunOptions = Object.fromEntries(
     model: v.model ?? process.env.OPENAI_MODEL ?? DEFAULT_MODEL,
     reasoningEffort: v.effort ?? process.env.OPENAI_EFFORT ?? DEFAULT_EFFORT,
     temperature: num(v.temperature),
+    style: v.style,
   }).map(([k, x]) => [k, x ?? (DEFAULT_OPTIONS as any)[k]]),
 ) as RunOptions;
+
+if (opts.style !== "default" && opts.style !== "bold") {
+  console.error(`--style must be "default" or "bold" (got "${opts.style}")`);
+  process.exit(2);
+}
 
 function short(e: Event): string | null {
   const a = "attempt" in e ? `#${e.attempt} ` : "";

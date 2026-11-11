@@ -30,6 +30,7 @@ export const DEFAULT_OPTIONS: RunOptions = {
   kaniTimeoutSec: 600,
   proptestCases: 10_000,
   proposer: "openai",
+  style: "default",
 };
 
 type Emit = (e: Event) => void;
