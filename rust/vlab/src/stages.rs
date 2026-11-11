@@ -74,6 +74,15 @@ pub fn bench(ws: &Path, inputs: usize, rounds: usize, rules: &BenchRules, timeou
     let n = inputs.to_string();
     let r = rounds.to_string();
     let o = run("cargo", &["run", "-q", "--release", "-p", "vlab_runner", "--bin", "vlab_bench", "--", &n, &r], ws, timeout, false);
+    // Only functions whose reachable code changed vs best can win or regress.
+    let changed: Option<std::collections::BTreeMap<String, bool>> = (|| {
+        let an = crate::gen::load_analysis(ws).ok()?;
+        let best = std::fs::read_to_string(ws.join("core/src/best.rs")).ok()?;
+        let cand = std::fs::read_to_string(ws.join("core/src/candidate.rs")).ok()?;
+        let fb = crate::fingerprint::fingerprints(&best, &an.entries)?;
+        let fc = crate::fingerprint::fingerprints(&cand, &an.entries)?;
+        Some(fb.iter().map(|(k, v)| (k.clone(), fc.get(k) != Some(v))).collect())
+    })();
     let mut per_fn = vec![];
     let mut faster_any = false;
     let mut regress = vec![];
@@ -87,14 +96,20 @@ pub fn bench(ws: &Path, inputs: usize, rounds: usize, rules: &BenchRules, timeou
         let cand = x["candNs"].as_f64().unwrap_or(0.0);
         let gain = if best > 0.0 { (best - cand) / best * 100.0 } else { 0.0 };
         let name = x["fn"].as_str().unwrap_or("").to_string();
-        if gain >= rules.min_gain_pct {
-            faster_any = true;
+        let is_changed = changed.as_ref().map_or(true, |m| m.get(&name).copied().unwrap_or(true));
+        if is_changed {
+            if gain >= rules.min_gain_pct {
+                faster_any = true;
+            }
+            if -gain > rules.max_regress_pct {
+                regress.push(format!("{name} {:.1}% slower", -gain));
+            }
+            gains.push(format!("{name} {:+.1}%", gain));
+        } else {
+            gains.push(format!("{name} unchanged"));
         }
-        if -gain > rules.max_regress_pct {
-            regress.push(format!("{name} {:.1}% slower", -gain));
-        }
-        gains.push(format!("{name} {:+.1}%", gain));
         let mut x = x;
+        x["changed"] = json!(is_changed);
         x["ciPct"] = x["candCi"].clone();
         x["gainPct"] = json!((gain * 10.0).round() / 10.0);
         per_fn.push(x);
@@ -105,8 +120,10 @@ pub fn bench(ws: &Path, inputs: usize, rounds: usize, rules: &BenchRules, timeou
         if o.timed_out { "benchmark timed out".to_string() } else { format!("benchmark failed: {}", tail(&o.stderr, 10)) }
     } else if !regress.is_empty() {
         format!("regressed beyond {}%: {}", rules.max_regress_pct, regress.join(", "))
+    } else if changed.as_ref().map_or(false, |m| m.values().all(|c| !c)) {
+        "no function changed compared to the current best".to_string()
     } else if !faster_any {
-        format!("no function improved by at least {}% ({})", rules.min_gain_pct, gains.join(", "))
+        format!("no changed function improved by at least {}% ({})", rules.min_gain_pct, gains.join(", "))
     } else {
         format!("faster: {}", gains.join(", "))
     };

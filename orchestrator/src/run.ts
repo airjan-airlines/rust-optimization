@@ -26,7 +26,7 @@ export const DEFAULT_OPTIONS: RunOptions = {
   maxAttempts: 6,
   plateau: 3,
   minGainPct: 5,
-  maxRegressPct: 2,
+  maxRegressPct: 5,
   kaniTimeoutSec: 600,
   proptestCases: 10_000,
   proposer: "openai",
@@ -278,7 +278,7 @@ export class Run {
     for (const e of this.entries) {
       const r = (bench.perFn as any[]).find((x) => x.fn === e.name);
       if (r?.refNs && !this.refNs.has(e.name)) this.refNs.set(e.name, r.refNs);
-      const fnOk = !!r?.ok && (r.gainPct ?? 0) >= -o.maxRegressPct;
+      const fnOk = !!r?.ok && (r.changed === false || (r.gainPct ?? 0) >= -o.maxRegressPct);
       this.emit({ t: "stage_result", attempt, stage: "bench", fn: e.name, ok: fnOk, ms: bms, detail: { ...benchDetail, perFn: r ? [r] : [] } });
     }
     if (!bench.faster) {

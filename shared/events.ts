@@ -79,6 +79,8 @@ export type BenchFn = {
   bestCi?: number;
   candCi?: number;
   gainPct?: number;
+  /** false when this function's reachable code is identical to the current best (noise only). */
+  changed?: boolean;
   inputs?: number;
   extras?: number;
 };

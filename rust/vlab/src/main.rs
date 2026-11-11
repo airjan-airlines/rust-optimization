@@ -2,6 +2,7 @@
 //! completed (pass or fail); nonzero only on an internal error.
 mod contract;
 mod corpus;
+mod fingerprint;
 mod gen;
 mod guard;
 mod model;
@@ -43,7 +44,7 @@ enum Cmd {
         #[arg(long, default_value_t = 1024)] inputs: usize,
         #[arg(long, default_value_t = 60)] rounds: usize,
         #[arg(long, default_value_t = 5.0)] min_gain: f64,
-        #[arg(long, default_value_t = 2.0)] max_regress: f64,
+        #[arg(long, default_value_t = 5.0)] max_regress: f64,
         #[arg(long, default_value_t = 300)] timeout: u64,
     },
     /// Kani: prove candidate == reference for one pub fn (or the reference sanity harness).

@@ -553,8 +553,8 @@ impl<'a> RetCheck<'a> {
 }
 
 /// Idents referenced from types / exprs, to compute the frozen closure.
-struct Idents {
-    out: BTreeSet<String>,
+pub struct Idents {
+    pub out: BTreeSet<String>,
 }
 impl<'ast> Visit<'ast> for Idents {
     fn visit_path(&mut self, p: &'ast syn::Path) {
