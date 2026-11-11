@@ -20,6 +20,7 @@ import type {
 import type { Proposer } from "./proposers/types.ts";
 import { WORK } from "./paths.ts";
 import { Aborted, vlab } from "./vlab.ts";
+import { isFatalApiError } from "./apierr.ts";
 import { edgeCaseGap } from "./edgecases.ts";
 
 export const DEFAULT_OPTIONS: RunOptions = {
@@ -45,6 +46,7 @@ export class Run {
   private ctl = new AbortController();
   private emit: Emit;
   private stopReason: string | null = null;
+  private fatal: string | null = null;
 
   constructor(
     id: string,
@@ -172,6 +174,10 @@ export class Run {
       } else {
         sinceAccept++;
       }
+      if (this.fatal) {
+        stopWhy = this.fatal;
+        break;
+      }
       if (o.plateau > 0 && this.accepted > 0 && sinceAccept >= o.plateau) {
         stopWhy = `plateau: ${sinceAccept} attempts in a row without improving on the best version`;
         this.emit({ t: "decision", attempt, action: "give_up", reason: `Stopping early: ${stopWhy}.` });
@@ -219,6 +225,11 @@ export class Run {
     } catch (e) {
       if (this.signal.aborted) throw new Aborted();
       this.emit({ t: "stage_result", attempt, stage: "llm", ok: false, ms: Date.now() - tl, detail: { kind: "llm", error: String((e as Error).message ?? e), model: this.proposer.model } });
+      if (isFatalApiError(e)) {
+        // Retrying cannot help (no credits, bad key): stop the run, keep what was accepted.
+        this.fatal = `the model API refused the request (${(e as Error).message})`;
+        return decide("give_up", `Stopping: ${this.fatal}`, { failedStage: "llm" });
+      }
       return decide("retry", `The model did not return a valid proposal: ${(e as Error).message}`, { failedStage: "llm" });
     }
     this.emit({ t: "stage_result", attempt, stage: "llm", ok: true, ms: Date.now() - tl, detail: { kind: "llm", model: this.proposer.model, usage: (this.proposer as any).usage ? { ...(this.proposer as any).usage } : undefined } });

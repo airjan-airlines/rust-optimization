@@ -5,6 +5,7 @@ import OpenAI from "openai";
 import { z } from "zod";
 import type { Proposal, RunOptions } from "../../../shared/events.ts";
 import { PROPOSAL_SCHEMA, systemPrompt, userPrompt } from "../prompt.ts";
+import { isFatalApiError } from "../apierr.ts";
 import type { ProposeContext, Proposer } from "./types.ts";
 
 export const DEFAULT_MODEL = "gpt-6-astra";
@@ -60,7 +61,7 @@ export class OpenAIProposer implements Proposer {
       try {
         return await this.once(ctx, input, tries > 0 ? lastErr : undefined);
       } catch (e) {
-        if (ctx.signal.aborted) throw e;
+        if (ctx.signal.aborted || isFatalApiError(e)) throw e;
         // Organizations without verification cannot stream reasoning summaries: retry without.
         if (this.summaries && /summar|verif/i.test(String((e as Error).message))) {
           this.summaries = false;

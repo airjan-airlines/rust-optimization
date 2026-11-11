@@ -71,6 +71,9 @@ and record per case how often a counterexample shows up:
       digits, `u32` to decimal, branchless abs/midpoint/saturating math with overflow edges.
 - [ ] **C. Bolder prompt:** ask for 2× speedups and say risky tricks are welcome because the verifier
       catches mistakes (a `--style bold` flag, so the default prompt stays as is).
+      Built (`--style bold`). First run (varint, 2026-11-10): 4 real attempts before the API account ran
+      out of credits; 2 accepted (encoded_len x5.6, decode x1.07), 2 rejected as not faster (including a
+      SWAR 8-bytes-at-once `encode` that was correct), 0 counterexamples. Needs more runs; try sort8 next.
 - Not doing: injecting a known-bad candidate unless it is clearly labelled as injected in the UI.
 
 - [ ] Compare models on the same corpus (same proof gate, different proposers).
