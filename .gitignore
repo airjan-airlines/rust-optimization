@@ -5,3 +5,4 @@ dist/
 runs/*.jsonl
 work/
 .env
+orchestrator/node_modules/

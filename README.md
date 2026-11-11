@@ -1,6 +1,6 @@
 # Verified LLM Optimizer (Rust + Kani)
 
-See `SPEC.md`. Status: phases 0–1 done (Kani spike, `vlab` CLI + generator, 2-case seed corpus).
+See `SPEC.md`. Status: phases 0–3 done (Kani spike, `vlab` CLI + generator, 2-case seed corpus, orchestrator).
 
 ## vlab
 
@@ -20,3 +20,16 @@ $V corpus-test                                          # whole corpus (run from
 
 Every subcommand prints one JSON object on stdout; tool output streams to stderr.
 Generated workspaces share a build cache in `<parent>/.vlab-target`.
+
+## Orchestrator
+
+```sh
+cd orchestrator && pnpm install
+pnpm start -- --max-attempts 6 --plateau 3        # API + SSE server on :8787
+pnpm run-case varint --proposer scripted          # headless run, prints events
+npx tsx src/cli.ts --help                         # all flags (stop rule, gates, model)
+```
+
+Every run writes `runs/<runId>.jsonl` (replayable through `GET /api/runs/<id>/events`).
+API: `GET /api/config`, `GET /api/corpus`, `POST /api/check`, `POST /api/runs`,
+`GET /api/runs/<id>/events` (SSE), `POST /api/runs/<id>/stop`, `GET /api/runs/<id>.jsonl`.
