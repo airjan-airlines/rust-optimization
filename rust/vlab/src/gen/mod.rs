@@ -1,0 +1,52 @@
+//! `vlab gen`: write a fresh workspace from a paste.
+pub mod kani;
+pub mod runner;
+
+use crate::model::*;
+use std::fs;
+use std::path::Path;
+
+const T_WS: &str = include_str!("../../../template/Cargo.toml");
+const T_CORE: &str = include_str!("../../../template/core/Cargo.toml");
+const T_CORE_LIB: &str = include_str!("../../../template/core/src/lib.rs");
+const T_RUNNER: &str = include_str!("../../../template/runner/Cargo.toml");
+const T_RUNNER_LIB: &str = include_str!("../../../template/runner/src/lib.rs");
+
+fn write(p: &Path, s: &str) -> std::io::Result<()> {
+    if let Some(d) = p.parent() {
+        fs::create_dir_all(d)?;
+    }
+    fs::write(p, s)
+}
+
+pub fn write_workspace(out: &Path, paste: &str, an: &Analysis) -> std::io::Result<Vec<String>> {
+    let files: Vec<(&str, String)> = vec![
+        ("Cargo.toml", T_WS.to_string()),
+        ("paste.rs", paste.to_string()),
+        ("vlab.json", serde_json::to_string_pretty(an).unwrap()),
+        ("core/Cargo.toml", T_CORE.to_string()),
+        ("core/src/lib.rs", T_CORE_LIB.to_string()),
+        ("core/src/types.rs", an.types_rs.clone()),
+        ("core/src/reference.rs", an.reference_rs.clone()),
+        ("core/src/best.rs", an.reference_rs.clone()),
+        ("core/src/candidate.rs", an.reference_rs.clone()),
+        ("core/kani/harnesses.rs", kani::harnesses(&an.entries)),
+        ("runner/Cargo.toml", T_RUNNER.to_string()),
+        ("runner/src/lib.rs", T_RUNNER_LIB.to_string()),
+        ("runner/src/bin/vlab_proptest.rs", runner::proptest_bin(&an.entries)),
+        ("runner/src/bin/vlab_bench.rs", runner::bench_bin(&an.entries)),
+        ("runner/src/bin/vlab_replay.rs", runner::replay_bin(&an.entries)),
+    ];
+    fs::create_dir_all(out.join("logs"))?;
+    let mut names = vec![];
+    for (rel, body) in files {
+        write(&out.join(rel), &body)?;
+        names.push(rel.to_string());
+    }
+    Ok(names)
+}
+
+pub fn load_analysis(ws: &Path) -> Result<Analysis, String> {
+    let s = fs::read_to_string(ws.join("vlab.json")).map_err(|e| format!("{}: {e}", ws.join("vlab.json").display()))?;
+    serde_json::from_str(&s).map_err(|e| e.to_string())
+}

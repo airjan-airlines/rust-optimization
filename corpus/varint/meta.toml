@@ -1,0 +1,5 @@
+category = "encoding"
+difficulty = "medium"
+expected_kani_seconds = 2
+notes = "Default example. TooLong is checked before Overflow on the 10th byte (spec rule order)."
+source = "protobuf encoding spec"

@@ -1,0 +1,9 @@
+pub fn f1(x: u8) -> u8 { x }
+pub fn f2(x: u8) -> u8 { x }
+pub fn f3(x: u8) -> u8 { x }
+pub fn f4(x: u8) -> u8 { x }
+pub fn f5(x: u8) -> u8 { x }
+pub fn f6(x: u8) -> u8 { x }
+pub fn f7(x: u8) -> u8 { x }
+pub fn f8(x: u8) -> u8 { x }
+pub fn f9(x: u8) -> u8 { x }

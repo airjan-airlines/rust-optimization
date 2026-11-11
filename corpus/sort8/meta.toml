@@ -1,0 +1,5 @@
+category = "small fixed-size algorithms"
+difficulty = "medium"
+expected_kani_seconds = 0  # filled in after the first corpus-test run
+notes = "Exercises the &mut [T; N] path: equivalence includes the array contents after the call."
+source = "Knuth TAOCP vol. 3, 5.3.4 (optimal 8-input network)"

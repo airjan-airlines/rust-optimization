@@ -1,0 +1,16 @@
+[package]
+name = "vlab"
+version = "0.1.0"
+edition = "2021"
+description = "Contract checker, harness generator and stage runner for the verified optimizer"
+
+[dependencies]
+syn = { version = "2", features = ["full", "visit", "extra-traits", "printing", "parsing"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+prettyplease = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+toml = "0.8"
