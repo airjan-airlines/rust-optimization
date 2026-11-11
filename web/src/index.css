@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+/* Two voices (SPEC 8 design note): the model speaks in neutral slate, the verifier in
+   saturated colour. Proved = emerald, counterexample = rose, timeout/vacuous = amber. */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --color-bg: #0a0c10;
+  --color-panel: #11141a;
+  --color-panel-2: #161a22;
+  --color-line: #232936;
+  --color-line-2: #2e3646;
+  --color-ink: #e6e9ef;
+  --color-ink-2: #a9b1c1;
+  --color-ink-3: #6b7486;
+
+  --color-model: #94a3b8;      /* LLM voice */
+  --color-model-bg: #151a23;
+  --color-proof: #10b981;      /* verifier: proved */
+  --color-proof-bg: #062a1f;
+  --color-cex: #f43f5e;        /* verifier: counterexample */
+  --color-cex-bg: #2a0a12;
+  --color-warn: #f59e0b;       /* timeout / vacuous / slower */
+  --color-warn-bg: #2a1c05;
+  --color-info: #60a5fa;
+
+  --animate-slide-in: slide-in 380ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  @keyframes slide-in {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+html, body, #root { height: 100%; }
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+::selection { background: #10b98144; }
+* { scrollbar-width: thin; scrollbar-color: #2e3646 transparent; }
+
+.tabular { font-variant-numeric: tabular-nums; }
+.panel { background: var(--color-panel); border: 1px solid var(--color-line); border-radius: 14px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 2px 9px; font-size: 12px; line-height: 18px; }
+@keyframes pulse-dot { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.pulse-dot { animation: pulse-dot 1.2s ease-in-out infinite; }

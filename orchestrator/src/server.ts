@@ -134,6 +134,11 @@ export function serve(cfg: ServerConfig) {
       send(res, 500, { error: String((e as Error).message ?? e) });
     }
   });
+  server.on("error", (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EADDRINUSE") throw e;
+    console.error(`[orchestrator] port ${cfg.port} is already in use (another server running?). Pass --port <n> to use a different one.`);
+    process.exit(1);
+  });
   server.listen(cfg.port, () => console.error(`[orchestrator] listening on http://localhost:${cfg.port}`));
   return { server, store };
 }

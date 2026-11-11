@@ -1,6 +1,18 @@
 # Verified LLM Optimizer (Rust + Kani)
 
-See `SPEC.md`. Status: phases 0–4 done (Kani spike, `vlab` CLI + generator, 2-case seed corpus, orchestrator, OpenAI loop).
+See `SPEC.md`. Status: phases 0–5 done (Kani spike, `vlab` CLI + generator, 2-case seed corpus, orchestrator, OpenAI loop, web UI).
+
+## Quick start
+
+```sh
+pnpm setup                                   # install deps, build vlab
+pnpm start                                   # build the UI, serve everything on http://localhost:8787
+pnpm start --max-attempts 10 --plateau 0     # any orchestrator flag passes through (stop rule, gates, model)
+pnpm start --proposer scripted               # no API key needed: replays the corpus candidates
+pnpm dev                                     # UI with hot reload on http://localhost:5173 (proxies /api to :8787)
+```
+
+Replay any saved run from the top-bar dropdown, or open `http://localhost:8787/#/run/<runId>`.
 
 ## vlab
 

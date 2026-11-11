@@ -1,0 +1,9 @@
+{
+  "name": "verified-optimizer",
+  "private": true,
+  "scripts": {
+    "setup": "pnpm -C orchestrator install && pnpm -C web install && cargo build --release --manifest-path rust/vlab/Cargo.toml",
+    "start": "pnpm -C web build && pnpm -C orchestrator start --",
+    "dev": "node -e \"const {spawn}=require('child_process');const a=process.argv.slice(1);const o={stdio:'inherit',shell:true};spawn('pnpm',['-C','orchestrator','start','--',...a],o);spawn('pnpm',['-C','web','dev'],o);\" --"
+  }
+}

@@ -18,6 +18,8 @@ try {
 } catch {}
 
 const { values: v, positionals } = parseArgs({
+  // pnpm forwards a literal "--" when flags pass through `pnpm start -- ...`; drop it.
+  args: process.argv.slice(2).filter((a) => a !== "--"),
   allowPositionals: true,
   options: {
     port: { type: "string", default: process.env.PORT ?? "8787" },

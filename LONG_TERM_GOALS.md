@@ -61,5 +61,17 @@ reachable code is identical to the current best are ignored (their differences a
 
 ## LLM loop
 
+### Getting real counterexamples on camera
+In the first unattended runs (gpt-6-astra, high effort; varint and sort8, 10 attempts) every
+candidate was correct: zero counterexamples. The demo's best moment is Kani catching a real
+model mistake and the model fixing it, so we want runs where that happens naturally. Try all three,
+and record per case how often a counterexample shows up:
+- [ ] **A. Cheaper / less careful model:** `--effort low`, or a budget model such as `gpt-6-luna`.
+- [ ] **B. Harder corpus cases** where mistakes are likely: table-driven CRC-16, parsing up to 10 ASCII
+      digits, `u32` to decimal, branchless abs/midpoint/saturating math with overflow edges.
+- [ ] **C. Bolder prompt:** ask for 2× speedups and say risky tricks are welcome because the verifier
+      catches mistakes (a `--style bold` flag, so the default prompt stays as is).
+- Not doing: injecting a known-bad candidate unless it is clearly labelled as injected in the UI.
+
 - [ ] Compare models on the same corpus (same proof gate, different proposers).
 - [ ] Better edge-case gap detection (today a regex heuristic over the counterexample).
