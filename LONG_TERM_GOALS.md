@@ -74,6 +74,10 @@ and record per case how often a counterexample shows up:
       Built (`--style bold`). First run (varint, 2026-11-10): 4 real attempts before the API account ran
       out of credits; 2 accepted (encoded_len x5.6, decode x1.07), 2 rejected as not faster (including a
       SWAR 8-bytes-at-once `encode` that was correct), 0 counterexamples. Needs more runs; try sort8 next.
+      sort8 bold run (GUI, 8 attempts): #1 accepted (network, +36%), #2 bitonic 4-lane batches 32% slower,
+      #3/#4 rewired networks correct but only +2-3%, #5-#8 lost to a network outage. 0 counterexamples.
+      The model looks capped on sort8 (19 comparators is optimal for n=8), so it stops taking risks.
+      Next: harder cases (B) where the fast path is genuinely tricky.
 - Not doing: injecting a known-bad candidate unless it is clearly labelled as injected in the UI.
 
 - [ ] Compare models on the same corpus (same proof gate, different proposers).

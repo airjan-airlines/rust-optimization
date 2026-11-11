@@ -5,7 +5,18 @@ import OpenAI from "openai";
 import { z } from "zod";
 import type { Proposal, RunOptions } from "../../../shared/events.ts";
 import { PROPOSAL_SCHEMA, systemPrompt, userPrompt } from "../prompt.ts";
-import { isFatalApiError } from "../apierr.ts";
+import { isFatalApiError, isTransientApiError } from "../apierr.ts";
+
+/** Waits between resends after a network failure (seconds). About 6.5 minutes in total. */
+const NET_BACKOFF_S = [10, 30, 60, 120, 180];
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("aborted"));
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => (clearTimeout(t), reject(new Error("aborted"))), { once: true });
+  });
+}
 import type { ProposeContext, Proposer } from "./types.ts";
 
 export const DEFAULT_MODEL = "gpt-6-astra";
@@ -57,20 +68,32 @@ export class OpenAIProposer implements Proposer {
       maxRegressPct: this.opts.maxRegressPct,
     });
     let lastErr: unknown;
-    for (let tries = 0; tries < 2; tries++) {
+    let badReplies = 0;
+    let netFailures = 0;
+    for (;;) {
       try {
-        return await this.once(ctx, input, tries > 0 ? lastErr : undefined);
+        return await this.once(ctx, input, badReplies > 0 ? lastErr : undefined);
       } catch (e) {
         if (ctx.signal.aborted || isFatalApiError(e)) throw e;
+        lastErr = e;
+        // Network drops, server errors and rate limits: wait and resend the same prompt.
+        // These are not the model's fault, so they must not use up the attempt.
+        if (isTransientApiError(e)) {
+          if (++netFailures > NET_BACKOFF_S.length) throw e;
+          const wait = NET_BACKOFF_S[netFailures - 1];
+          ctx.onThinking(`\n[API connection problem (${String((e as Error).message).slice(0, 120)}); retrying in ${wait} s, try ${netFailures} of ${NET_BACKOFF_S.length}]\n`);
+          await sleep(wait * 1000, ctx.signal);
+          continue;
+        }
         // Organizations without verification cannot stream reasoning summaries: retry without.
         if (this.summaries && /summar|verif/i.test(String((e as Error).message))) {
           this.summaries = false;
           ctx.onThinking("\n[reasoning summaries unavailable for this API key; continuing without them]\n");
+          continue;
         }
-        lastErr = e;
+        if (++badReplies >= 2) throw e;
       }
     }
-    throw lastErr;
   }
 
   private async once(ctx: ProposeContext, input: string, prevErr: unknown): Promise<Proposal> {
