@@ -282,10 +282,13 @@ pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
     for s in &opts.solvers {
         let o = kani_once(ws, &harness, s, opts.timeout);
         let _ = std::fs::write(ws.join("logs").join(format!("kani_{harness}_{s}.log")), format!("{}\n{}", o.stdout, o.stderr));
-        attempts.push(json!({ "solver": s, "timedOut": o.timed_out, "ms": o.ms as u64 }));
+        attempts.push(json!({ "solver": s, "timedOut": o.timed_out, "memKilled": o.mem_killed, "peakRssMb": o.peak_rss_mb, "ms": o.ms as u64 }));
         let timed_out = o.timed_out;
+        // A memory kill almost always happens in CBMC's symbolic execution, before any
+        // solver runs, so another solver would just repeat it.
+        let mem = o.mem_killed.is_some();
         last = Some((s.to_string(), o));
-        if !timed_out {
+        if !timed_out || mem {
             break;
         }
     }
@@ -320,6 +323,7 @@ pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
         "solver": solver,
         "solveMs": solve_ms,
         "wallMs": o.ms as u64,
+        "peakRssMb": o.peak_rss_mb,
         "unwind": entry.unwind,
         "attempts": attempts,
         "checks": all.iter().filter(|c| relevant(c)).collect::<Vec<_>>(),
@@ -328,7 +332,10 @@ pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
     if verdict == "vacuous" {
         detail["reason"] = json!("the cover check was not satisfied: @requires excludes every input, so a proof would mean nothing");
     }
-    if verdict == "timeout" {
+    if let Some(m) = &o.mem_killed {
+        detail["reason"] = json!(format!("Kani was stopped by the memory guard ({}); the formula is too large at these bounds. Try smaller @bound/@unwind values or stubs", m.trim_start_matches("memory: ")));
+        detail["outOfMemory"] = json!(true);
+    } else if verdict == "timeout" {
         let mut r = format!("Kani did not finish within {}s with any solver ({})", opts.timeout.as_secs(), opts.solvers.join(", "));
         if !entry.slow_hints.is_empty() {
             r += &format!("; this code uses {}, which commonly makes SAT proofs slow", entry.slow_hints.join(", "));
