@@ -83,7 +83,9 @@ export function KaniPanel({ d, fn }: { d: KaniDetail; fn?: string }) {
                   ? "TIMEOUT: not proved"
                   : d.verdict === "vacuous"
                     ? "VACUOUS: no input satisfies @requires"
-                    : "VERIFICATION ERROR"}
+                    : d.verdict === "skipped"
+                      ? "NOT PROVED: property-tested only (proof out of reach at these bounds)"
+                      : "VERIFICATION ERROR"}
           </div>
           {d.reason && !proved && <div className="mt-0.5 text-xs opacity-80">{d.reason.slice(0, 300)}</div>}
         </div>

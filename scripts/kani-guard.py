@@ -4,7 +4,7 @@
     scripts/kani-guard.py [--timeout S] [--rss-mb MB] [--min-free-pct P] [--log FILE] -- cmd args...
 
 - The command starts in its own session / process group.
-- Every 2 s the guard sums the RSS of every process in that group *and* every descendant of
+- Every second the guard sums the RSS of every process in that group *and* every descendant of
   the root (in case a tool moves a child into a new group), and records the peak.
 - It kills the whole tree (SIGKILL to the group and to every descendant pid, repeated until
   none remain) when: the wall-clock timeout passes (default 600 s, max 900 s), the tree's
@@ -23,7 +23,7 @@ import subprocess
 import sys
 import time
 
-POLL = 2.0
+POLL = 1.0
 
 
 def ps_table():

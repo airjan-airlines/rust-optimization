@@ -1,0 +1,9 @@
+category = "string processing"
+difficulty = "hard"
+expected_kani_seconds = 0  # filled in after the first corpus-test run
+notes = "Copy of examples/messy/access_log.rs with vlab annotations and one proof model (status_class_model). String-heavy functions are property-tested only: Kani runs out of memory or time on the reference's Vec<String>/split/join code even at 1-byte inputs (see STRING_VERIFICATION_REPORT.md)."
+source = "examples/messy/access_log.rs"
+# Functions whose reference proof is known to be out of Kani's reach at their bounds.
+# corpus-test skips their proofs (property tests only), as the orchestrator does after a
+# sanity timeout.
+tested_only = ["parse_line", "normalize_path", "summarize", "users_with_errors"]

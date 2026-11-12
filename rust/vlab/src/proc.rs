@@ -3,7 +3,7 @@
 //! process group so a kill reaches cargo, rustc, kani and cbmc together.
 //!
 //! Safety net (CBMC can eat all RAM before the SAT solver even starts):
-//! - every 2 s the total RSS of the child's tree (its process group plus every descendant)
+//! - every second the total RSS of the child's tree (its process group plus every descendant)
 //!   is checked against `VLAB_RSS_CAP_MB` (default 6144), and system free memory
 //!   (`kern.memorystatus_level`, macOS) against `VLAB_MIN_FREE_PCT` (default 10);
 //! - a kill sends SIGKILL to the group *and* to every descendant pid, repeated until none
@@ -23,7 +23,7 @@ pub struct Output {
     pub timed_out: bool,
     /// `Some("memory: ...")` when the memory guard (not the clock) killed the child.
     pub mem_killed: Option<String>,
-    /// Peak total RSS of the child's process tree, sampled every 2 s.
+    /// Peak total RSS of the child's process tree, sampled every second.
     pub peak_rss_mb: u64,
     pub stdout: String,
     pub stderr: String,
@@ -99,7 +99,7 @@ pub fn run(cmd: &str, args: &[&str], cwd: &Path, timeout: Duration, tee: bool) -
                 let mut kill_why: Option<String> = None;
                 if t0.elapsed() > timeout {
                     kill_why = Some("timeout".into());
-                } else if last_poll.elapsed() >= Duration::from_secs(2) {
+                } else if last_poll.elapsed() >= Duration::from_secs(1) {
                     last_poll = Instant::now();
                     let rss: u64 = tree(pid).iter().map(|p| p.rss_kb).sum();
                     peak_kb = peak_kb.max(rss);
@@ -230,7 +230,7 @@ extern "C" fn on_signal(sig: libc::c_int) {
 fn install_signal_handlers() {
     HANDLERS.call_once(|| unsafe {
         for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-            libc::signal(s, on_signal as usize);
+            libc::signal(s, on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t);
         }
     });
 }

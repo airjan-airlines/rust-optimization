@@ -10,6 +10,12 @@ pub enum Ty {
     Int { name: String },
     Array { elem: Box<Ty>, len: usize },
     Tuple { elems: Vec<Ty> },
+    /// Owned `String` (only inside struct parameters): ASCII, at most `bound` bytes in proofs.
+    Str { bound: usize },
+    /// `Option<T>` (only inside struct parameters).
+    Opt { inner: Box<Ty> },
+    /// A struct defined in the paste, built field by field (only behind `&`).
+    Struct { name: String, fields: Vec<(String, Ty)> },
 }
 
 impl Ty {
@@ -25,6 +31,9 @@ impl Ty {
                     format!("({})", elems.iter().map(|e| e.rust()).collect::<Vec<_>>().join(", "))
                 }
             }
+            Ty::Str { .. } => "String".into(),
+            Ty::Opt { inner } => format!("Option<{}>", inner.rust()),
+            Ty::Struct { name, .. } => name.clone(),
         }
     }
     pub fn is_wide(&self) -> bool {
@@ -32,7 +41,20 @@ impl Ty {
             Ty::Int { name } => name.contains("128"),
             Ty::Array { elem, .. } => elem.is_wide(),
             Ty::Tuple { elems } => elems.iter().any(|e| e.is_wide()),
-            Ty::Bool => false,
+            Ty::Bool | Ty::Str { .. } => false,
+            Ty::Opt { inner } => inner.is_wide(),
+            Ty::Struct { fields, .. } => fields.iter().any(|f| f.1.is_wide()),
+        }
+    }
+    /// Contains a string anywhere (needs the string models / ASCII assumption).
+    pub fn has_str(&self) -> bool {
+        match self {
+            Ty::Str { .. } => true,
+            Ty::Array { elem, .. } => elem.has_str(),
+            Ty::Tuple { elems } => elems.iter().any(|e| e.has_str()),
+            Ty::Opt { inner } => inner.has_str(),
+            Ty::Struct { fields, .. } => fields.iter().any(|f| f.1.has_str()),
+            _ => false,
         }
     }
 }
@@ -50,6 +72,12 @@ pub enum ParamKind {
     MutSlice { elem: Ty, bound: usize },
     /// `&mut [T; N]`
     MutArray { elem: Ty, len: usize },
+    /// `&str` with `@bound s N`: ASCII, 0..=N bytes in proofs.
+    Str { bound: usize },
+    /// `&[&str]` with `@bound v L E`: 0..=L strings of 0..=E ASCII bytes each.
+    StrSlice { bound: usize, elem_bound: usize },
+    /// `&T` for a struct `T` defined in the paste.
+    Ref { ty: Ty },
 }
 
 impl ParamKind {
@@ -58,6 +86,14 @@ impl ParamKind {
     }
     pub fn is_slice(&self) -> bool {
         matches!(self, ParamKind::Slice { .. } | ParamKind::MutSlice { .. })
+    }
+    /// Uses strings (string generators, models and the ASCII assumption apply).
+    pub fn has_str(&self) -> bool {
+        match self {
+            ParamKind::Str { .. } | ParamKind::StrSlice { .. } => true,
+            ParamKind::Ref { ty } => ty.has_str(),
+            _ => false,
+        }
     }
 }
 
@@ -92,6 +128,29 @@ pub struct Entry {
     pub line: usize,
     /// Solver-hostile features (u128, division, non-constant multiplication) for timeout hints.
     pub slow_hints: Vec<String>,
+    /// `@example <param> "<literal>"`: realistic seeds for string generators (tests, bench).
+    #[serde(default)]
+    pub examples: BTreeMap<String, Vec<String>>,
+    /// What a proof of this entry assumes about its inputs, in plain words.
+    #[serde(default)]
+    pub assumptions: Vec<String>,
+    /// Per-entry Kani options (`@kani <flag>`), e.g. a solver choice.
+    #[serde(default)]
+    pub kani_solver: Option<String>,
+    /// A private fn of the paste marked `/// @model_of <this entry>`: a simpler, Kani-friendly
+    /// version that a `lemma_<name>` harness proves equal to this entry.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// (entry, model) pairs for modelled entries this entry reaches: in this entry's harnesses
+    /// the reference's copy of `entry` is replaced by `model` (compositional proof).
+    #[serde(default)]
+    pub model_stubs: Vec<(String, String)>,
+}
+
+impl Entry {
+    pub fn uses_strings(&self) -> bool {
+        self.params.iter().any(|p| p.kind.has_str())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

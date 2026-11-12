@@ -57,7 +57,15 @@ export type KaniCheck = {
 export type KaniDetail = {
   kind: "kani";
   harness: string;
-  verdict: "proved" | "counterexample" | "timeout" | "vacuous" | "error";
+  /** "skipped": the reference's own proof was out of reach at these bounds (timeout or memory
+   *  cap), so this function is accepted on property-test evidence only. */
+  verdict: "proved" | "counterexample" | "timeout" | "vacuous" | "error" | "skipped";
+  /** Candidate code for this function is token-identical to the reference (no Kani run). */
+  identical?: boolean;
+  /** Plain-language input assumptions of the proof (ASCII, length bounds, models used). */
+  assumptions?: string[];
+  peakRssMb?: number | null;
+  outOfMemory?: boolean;
   checks: KaniCheck[];
   solver: string;
   solveMs: number;
@@ -127,6 +135,8 @@ export type RunSummaryFn = {
   proofMs: number;
   /** false when no accepted attempt changed this function. */
   changed?: boolean;
+  /** Strongest evidence behind the final version of this function. */
+  evidence?: "proved" | "tested_only" | "unchanged";
 };
 
 export type RunSummary = {

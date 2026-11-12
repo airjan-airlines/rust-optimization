@@ -250,11 +250,29 @@ fn kani_once(ws: &Path, harness: &str, solver: &str, timeout: Duration) -> Outpu
     let harness = harness.as_str();
     run(
         "cargo",
-        &["kani", "-p", "vlab_core", "--harness", harness, "--exact", "--solver", solver, "-Z", "concrete-playback", "--concrete-playback=print"],
+        &[
+            "kani", "-p", "vlab_core", "--harness", harness, "--exact", "--solver", solver,
+            // String harnesses replace std internals with the models in core/kani/models.rs.
+            "-Z", "stubbing",
+            "-Z", "concrete-playback", "--concrete-playback=print",
+        ],
         ws,
         timeout,
         true,
     )
+}
+
+/// The candidate's reachable code for `entry` is token-identical to the reference's, so the
+/// two are equivalent without running Kani (the miter would compare a function to itself).
+fn identical_to_reference(ws: &Path, entry: &Entry) -> bool {
+    let (Ok(r), Ok(c)) = (std::fs::read_to_string(ws.join("core/src/reference.rs")), std::fs::read_to_string(ws.join("core/src/candidate.rs"))) else {
+        return false;
+    };
+    let one = std::slice::from_ref(entry);
+    match (crate::fingerprint::fingerprints(&r, one), crate::fingerprint::fingerprints(&c, one)) {
+        (Some(a), Some(b)) => a.get(&entry.name).is_some() && a.get(&entry.name) == b.get(&entry.name),
+        _ => false,
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -269,6 +287,68 @@ fn replay(ws: &Path, f: &str, vals: &[Vec<u8>]) -> Option<Value> {
     o.stdout.lines().find_map(|l| serde_json::from_str::<Value>(l).ok())
 }
 
+/// Run one harness, falling back through `solvers` on timeout. Returns the last solver used,
+/// its output, and one record per attempt.
+fn run_solvers(ws: &Path, harness: &str, solvers: &[&str], timeout: Duration) -> (String, Output, Vec<Value>) {
+    let mut attempts = vec![];
+    let mut last: Option<(String, Output)> = None;
+    for s in solvers {
+        let o = kani_once(ws, harness, s, timeout);
+        let _ = std::fs::write(ws.join("logs").join(format!("kani_{harness}_{s}.log")), format!("{}\n{}", o.stdout, o.stderr));
+        attempts.push(json!({ "solver": s, "timedOut": o.timed_out, "memKilled": o.mem_killed, "peakRssMb": o.peak_rss_mb, "ms": o.ms as u64 }));
+        let timed_out = o.timed_out;
+        // A memory kill almost always happens in CBMC's symbolic execution, before any
+        // solver runs, so another solver would just repeat it.
+        let mem = o.mem_killed.is_some();
+        // Likewise a timeout before symbolic execution finished: the solver never started.
+        let in_symex = timed_out && !o.stdout.contains("Runtime Symex");
+        last = Some((s.to_string(), o));
+        if !timed_out || mem || in_symex {
+            break;
+        }
+    }
+    let (s, o) = last.expect("at least one solver");
+    (s, o, attempts)
+}
+
+/// Prove `lemma_<g>` (model == reference fn) once per workspace: the reference and its models
+/// never change after `vlab gen`, so the result is cached in logs/lemmas.json.
+fn ensure_lemma(ws: &Path, g: &str, solvers: &[&str], timeout: Duration) -> Value {
+    let cache = ws.join("logs").join("lemmas.json");
+    let mut all: serde_json::Map<String, Value> = std::fs::read_to_string(&cache).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if let Some(v) = all.get(g) {
+        if v["verdict"] == "proved" {
+            let mut v = v.clone();
+            v["cached"] = json!(true);
+            return v;
+        }
+    }
+    let harness = crate::gen::kani::lemma_name(g);
+    let (solver, o, attempts) = run_solvers(ws, &harness, solvers, timeout);
+    let text = format!("{}\n{}", o.stdout, o.stderr);
+    let verdict = if o.mem_killed.is_some() || o.timed_out {
+        "timeout"
+    } else if text.contains("VERIFICATION:- SUCCESSFUL") {
+        "proved"
+    } else if text.contains("VERIFICATION:- FAILED") {
+        "counterexample"
+    } else {
+        "error"
+    };
+    let v = json!({
+        "harness": harness,
+        "verdict": verdict,
+        "solver": solver,
+        "wallMs": o.ms as u64,
+        "peakRssMb": o.peak_rss_mb,
+        "outOfMemory": o.mem_killed.is_some(),
+        "attempts": attempts,
+    });
+    all.insert(g.to_string(), v.clone());
+    let _ = std::fs::write(&cache, serde_json::to_string_pretty(&all).unwrap_or_default());
+    v
+}
+
 pub struct VerifyOpts<'a> {
     pub sanity: bool,
     pub timeout: Duration,
@@ -277,22 +357,50 @@ pub struct VerifyOpts<'a> {
 
 pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
     let harness = if opts.sanity { sanity_name(&entry.name) } else { equiv_name(&entry.name) };
-    let mut attempts = vec![];
-    let mut last: Option<(String, Output)> = None;
-    for s in &opts.solvers {
-        let o = kani_once(ws, &harness, s, opts.timeout);
-        let _ = std::fs::write(ws.join("logs").join(format!("kani_{harness}_{s}.log")), format!("{}\n{}", o.stdout, o.stderr));
-        attempts.push(json!({ "solver": s, "timedOut": o.timed_out, "memKilled": o.mem_killed, "peakRssMb": o.peak_rss_mb, "ms": o.ms as u64 }));
-        let timed_out = o.timed_out;
-        // A memory kill almost always happens in CBMC's symbolic execution, before any
-        // solver runs, so another solver would just repeat it.
-        let mem = o.mem_killed.is_some();
-        last = Some((s.to_string(), o));
-        if !timed_out || mem {
-            break;
-        }
+    if !opts.sanity && identical_to_reference(ws, entry) {
+        return json!({
+            "harness": harness,
+            "verdict": "proved",
+            "identical": true,
+            "reason": "every function this entry reaches is unchanged from the reference, so it is equivalent by construction (Kani not run)",
+            "solver": "none",
+            "solveMs": 0,
+            "wallMs": 0,
+            "unwind": entry.unwind,
+            "attempts": [],
+            "checks": [],
+            "totals": { "checks": 0, "failed": 0 },
+            "assumptions": entry.assumptions,
+        });
     }
-    let (solver, o) = last.unwrap();
+    let mut solvers: Vec<&str> = opts.solvers.clone();
+    if let Some(s) = entry.kani_solver.as_deref() {
+        solvers.retain(|x| *x != s);
+        solvers.insert(0, s);
+    }
+    // Compositional proof: the models this harness substitutes must be proved first.
+    let mut lemmas = vec![];
+    for (g, m) in &entry.model_stubs {
+        let l = ensure_lemma(ws, g, &solvers, opts.timeout);
+        if l["verdict"] != "proved" {
+            return json!({
+                "harness": harness,
+                "verdict": if l["outOfMemory"] == true || l["verdict"] == "timeout" { "timeout" } else { "error" },
+                "reason": format!("this proof replaces `{g}` with its model `{m}`, but the lemma that they are equal was not proved ({})", l["verdict"].as_str().unwrap_or("?")),
+                "solver": l["solver"].clone(),
+                "solveMs": 0,
+                "wallMs": l["wallMs"].clone(),
+                "unwind": entry.unwind,
+                "attempts": [],
+                "checks": [],
+                "totals": { "checks": 0, "failed": 0 },
+                "assumptions": entry.assumptions,
+                "lemmas": [l],
+            });
+        }
+        lemmas.push(l);
+    }
+    let (solver, o, attempts) = run_solvers(ws, &harness, &solvers, opts.timeout);
     let text = format!("{}\n{}", o.stdout, o.stderr);
     let all = parse_checks(&o.stdout);
     let failed: Vec<&Check> = all.iter().filter(|c| c.status == "FAILURE").collect();
@@ -324,11 +432,15 @@ pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
         "solveMs": solve_ms,
         "wallMs": o.ms as u64,
         "peakRssMb": o.peak_rss_mb,
+        "assumptions": entry.assumptions,
         "unwind": entry.unwind,
         "attempts": attempts,
         "checks": all.iter().filter(|c| relevant(c)).collect::<Vec<_>>(),
         "totals": { "checks": all.len(), "failed": failed.len() },
     });
+    if !lemmas.is_empty() {
+        detail["lemmas"] = json!(lemmas);
+    }
     if verdict == "vacuous" {
         detail["reason"] = json!("the cover check was not satisfied: @requires excludes every input, so a proof would mean nothing");
     }
@@ -336,7 +448,7 @@ pub fn verify(ws: &Path, entry: &Entry, opts: &VerifyOpts) -> Value {
         detail["reason"] = json!(format!("Kani was stopped by the memory guard ({}); the formula is too large at these bounds. Try smaller @bound/@unwind values or stubs", m.trim_start_matches("memory: ")));
         detail["outOfMemory"] = json!(true);
     } else if verdict == "timeout" {
-        let mut r = format!("Kani did not finish within {}s with any solver ({})", opts.timeout.as_secs(), opts.solvers.join(", "));
+        let mut r = format!("Kani did not finish within {}s with any solver ({})", opts.timeout.as_secs(), solvers.join(", "));
         if !entry.slow_hints.is_empty() {
             r += &format!("; this code uses {}, which commonly makes SAT proofs slow", entry.slow_hints.join(", "));
         }

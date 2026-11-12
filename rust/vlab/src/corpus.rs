@@ -16,7 +16,7 @@ fn rs_files(dir: &Path) -> Vec<std::path::PathBuf> {
 
 /// Run one candidate through guard -> build -> proptest -> [bench] -> kani per fn.
 /// Returns (caught_at_stage or "proved", details).
-fn pipeline(ws: &Path, an: &crate::model::Analysis, src: &str, bench: bool, timeout: Duration) -> (String, Value) {
+fn pipeline(ws: &Path, an: &crate::model::Analysis, src: &str, bench: bool, timeout: Duration, tested_only: &[String]) -> (String, Value) {
     let g = guard::guard(src, an);
     let Some(m) = g.module else { return ("guard".into(), json!(g.violations)) };
     fs::write(ws.join("core/src/candidate.rs"), m).unwrap();
@@ -35,6 +35,10 @@ fn pipeline(ws: &Path, an: &crate::model::Analysis, src: &str, bench: bool, time
     }
     let mut kani = vec![];
     for e in &an.entries {
+        if tested_only.contains(&e.name) {
+            kani.push(json!({ "fn": e.name, "verdict": "skipped" }));
+            continue;
+        }
         let d = stages::verify(ws, e, &stages::VerifyOpts { sanity: false, timeout, solvers: vec!["cadical", "kissat"] });
         let verdict = d["verdict"].as_str().unwrap_or("error").to_string();
         let ms = d["solveMs"].clone();
@@ -112,9 +116,20 @@ pub fn run(corpus: &Path, work: &Path, filter: Option<&str>, bench: bool, timeou
         };
         let ws = work.join(&case);
         gen::write_workspace(&ws, &src, &an).map_err(|e| e.to_string())?;
+        // meta.toml `tested_only = [...]`: functions whose reference proof is known to be out
+        // of Kani's reach at their bounds; like the orchestrator, they rely on property tests.
+        let tested_only: Vec<String> = fs::read_to_string(dir.join("meta.toml"))
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|t| t.get("tested_only").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()))
+            .unwrap_or_default();
         let mut sanity_ok = true;
         let mut times = vec![];
         for e in &an.entries {
+            if tested_only.contains(&e.name) {
+                times.push(json!({ "fn": e.name, "verdict": "skipped" }));
+                continue;
+            }
             let d = stages::verify(&ws, e, &stages::VerifyOpts { sanity: true, timeout, solvers: vec!["cadical", "kissat"] });
             times.push(json!({ "fn": e.name, "verdict": d["verdict"], "solveMs": d["solveMs"] }));
             if d["verdict"] != "proved" {
@@ -130,7 +145,7 @@ pub fn run(corpus: &Path, work: &Path, filter: Option<&str>, bench: bool, timeou
             for p in rs_files(&dir.join(sub)) {
                 let t0 = Instant::now();
                 let src = fs::read_to_string(&p).unwrap();
-                let (got, detail) = pipeline(&ws, &an, &src, bench && expect_good, timeout);
+                let (got, detail) = pipeline(&ws, &an, &src, bench && expect_good, timeout, &tested_only);
                 let ok = if expect_good { got == "proved" } else { got != "proved" && got != "guard" && got != "compile" && !got.starts_with("kani:error") && !got.starts_with("kani:timeout") };
                 all_ok &= ok;
                 let fname = format!("{sub}/{}", p.file_name().unwrap().to_string_lossy());

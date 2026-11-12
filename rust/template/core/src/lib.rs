@@ -8,3 +8,7 @@ pub mod candidate;
 #[cfg(kani)]
 #[path = "../kani/harnesses.rs"]
 mod harnesses;
+
+#[cfg(kani)]
+#[path = "../kani/models.rs"]
+mod models;

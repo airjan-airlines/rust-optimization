@@ -112,6 +112,8 @@ export class Run {
   private proofMs = new Map<string, number>();
   /** Functions an accepted attempt actually changed (unchanged ones keep speedup 1). */
   private changedFns = new Set<string>();
+  /** Functions whose reference sanity proof was out of reach: no Kani, property tests only. */
+  private testedOnly = new Set<string>();
   private bestCode = "";
   private bestBench: BenchFn[] | null = null;
   private bestAttempt: number | null = null;
@@ -124,7 +126,8 @@ export class Run {
       const r = this.refNs.get(e.name) ?? null;
       const changed = this.changedFns.has(e.name);
       const f = changed ? this.bestNs.get(e.name) ?? r : r;
-      return { fn: e.name, refNs: r, finalNs: f, speedup: r && f ? r / f : null, proofMs: this.proofMs.get(e.name) ?? 0, changed };
+      const evidence = !changed ? "unchanged" : this.testedOnly.has(e.name) ? "tested_only" : "proved";
+      return { fn: e.name, refNs: r, finalNs: f, speedup: r && f ? r / f : null, proofMs: this.proofMs.get(e.name) ?? 0, changed, evidence } as const;
     });
   }
 
@@ -149,15 +152,21 @@ export class Run {
     // ---- setup 2: reference sanity proofs (panic-free, loop-bounded)
     this.emit({ t: "setup_started", fns: this.entries.map((e) => e.name) });
     const refSanity: (KaniDetail & { fn: string })[] = [];
+    // A sanity proof that only runs out of time or memory says nothing bad about the reference,
+    // just that Kani cannot handle it at these bounds: that function is then accepted on
+    // property-test evidence alone ("tested only"). A real counterexample, a vacuous proof or a
+    // Kani error still stops the run.
+    const outOfReach = (d: KaniDetail) => d.verdict === "timeout";
     for (const e of this.entries) {
       const d = await this.stageCall<KaniDetail>(0, "kani", ["verify", "--ws", this.ws, "--fn", e.name, "--sanity", "--timeout", String(o.kaniTimeoutSec)], e.name);
       refSanity.push({ ...d, kind: "kani", fn: e.name });
-      if (d.verdict !== "proved") break;
+      if (outOfReach(d)) this.testedOnly.add(e.name);
+      else if (d.verdict !== "proved") break;
     }
-    const setupOk = refSanity.length === this.entries.length && refSanity.every((d) => d.verdict === "proved");
+    const setupOk = refSanity.length === this.entries.length && refSanity.every((d) => d.verdict === "proved" || outOfReach(d));
     this.emit({ t: "setup_result", ok: setupOk, refSanity });
     if (!setupOk) {
-      const bad = refSanity.find((d) => d.verdict !== "proved")!;
+      const bad = refSanity.find((d) => d.verdict !== "proved" && !outOfReach(d))!;
       return finish({ outcome: "setup_failed", reason: `the reference itself fails Kani for \`${bad.fn}\`: ${bad.verdict}${bad.counterexample ? ` (${bad.counterexample.failedProperty})` : bad.reason ? ` (${bad.reason})` : ""}`, attempts: 0, accepted: 0, counterexamplesCaught: 0, perFn: [] });
     }
 
@@ -307,9 +316,28 @@ export class Run {
 
     // 6. Kani equivalence proof, one harness per pub fn
     const proofs: KaniDetail[] = [];
+    const testedOnlyChanged: string[] = [];
     for (const e of this.entries) {
       this.emit({ t: "stage_started", attempt, stage: "kani", fn: e.name });
       ts = Date.now();
+      if (this.testedOnly.has(e.name)) {
+        const changed = (bench.perFn as BenchFn[]).find((x) => x.fn === e.name)?.changed !== false;
+        if (changed) testedOnlyChanged.push(e.name);
+        const skipped: KaniDetail = {
+          kind: "kani",
+          harness: `equiv_${e.name}`,
+          verdict: "skipped",
+          checks: [],
+          solver: "none",
+          solveMs: 0,
+          reason: changed
+            ? "Kani could not finish the reference's own proof at these bounds, so this function is accepted on property tests alone"
+            : "unchanged from the current best version; Kani could not finish the reference's own proof at these bounds",
+        };
+        this.emit({ t: "stage_result", attempt, stage: "kani", fn: e.name, ok: true, ms: 0, detail: skipped });
+        proofs.push(skipped);
+        continue;
+      }
       const d = await this.stageCall<KaniDetail>(attempt, "kani", ["verify", "--ws", this.ws, "--fn", e.name, "--timeout", String(o.kaniTimeoutSec)], e.name);
       const detail: KaniDetail = { ...d, kind: "kani" };
       this.emit({ t: "stage_result", attempt, stage: "kani", fn: e.name, ok: d.verdict === "proved", ms: Date.now() - ts, detail });
@@ -341,7 +369,17 @@ export class Run {
       if (r.changed !== false) this.changedFns.add(r.fn);
     }
     for (const [i, e] of this.entries.entries()) this.proofMs.set(e.name, (this.proofMs.get(e.name) ?? 0) + (proofs[i]?.solveMs ?? 0));
-    return decide("accept", `Proved equivalent for every input within the bounds, and faster (${bench.reason.replace(/^faster: /, "")}).`);
+    const faster = bench.reason.replace(/^faster: /, "");
+    if (this.testedOnly.size === 0) {
+      return decide("accept", `Proved equivalent for every input within the bounds, and faster (${faster}).`);
+    }
+    const proved = this.entries.filter((e) => !this.testedOnly.has(e.name)).map((e) => `\`${e.name}\``);
+    const tested = testedOnlyChanged.map((f) => `\`${f}\``);
+    const parts = [
+      proved.length ? `proved equivalent within the bounds: ${proved.join(", ")}` : "",
+      tested.length ? `changed but property-tested only (no proof): ${tested.join(", ")}` : "",
+    ].filter(Boolean);
+    return decide("accept", `Accepted and faster (${faster}). Evidence: ${parts.join("; ")}.`);
   }
 }
 

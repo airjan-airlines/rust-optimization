@@ -255,6 +255,274 @@ impl<T: Feed, const N: usize> Feed for SliceBuf<T, N> {
     }
 }
 
+// ---------------------------------------------------------------- strings
+//
+// Random strings almost never look like the text a parser expects, so string inputs are built
+// from `@example` seeds: verbatim, with token-level mutations (swap a field with another
+// example's, digits, signs, empty, duplicated), with char-level edits, plus short random ASCII
+// strings (the Kani proof domain). Generators for tests and benchmarks are not part of any
+// proof, so they only need to be useful, not complete.
+
+/// Characters for random edits: printable ASCII plus tab.
+const PRINTABLE: &[u8] = b" \t!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+fn pool_of(examples: &[&str]) -> Vec<u8> {
+    let mut p: Vec<u8> = b" \t+-0123456789".to_vec();
+    for e in examples {
+        for b in e.bytes().filter(|b| b.is_ascii()) {
+            if !p.contains(&b) {
+                p.push(b);
+            }
+        }
+    }
+    p
+}
+
+fn pick<'a, T>(r: &mut Rng, v: &'a [T]) -> &'a T {
+    &v[r.below(v.len())]
+}
+
+fn digits(r: &mut Rng, n: usize) -> String {
+    (0..n).map(|_| (b'0' + r.below(10) as u8) as char).collect()
+}
+
+/// 1..=max random digits.
+fn rand_digits(r: &mut Rng, max: usize) -> String {
+    let n = 1 + r.below(max);
+    digits(r, n)
+}
+
+/// Random ASCII string of length 0..=max from `pool`.
+pub fn random_ascii(r: &mut Rng, pool: &[u8], max: usize) -> String {
+    let n = r.below(max + 1);
+    (0..n).map(|_| *pick(r, pool) as char).collect()
+}
+
+/// Replace every run of digits with random digits of similar length (keeps the shape).
+fn reroll_digits(r: &mut Rng, s: &str) -> String {
+    let mut out = String::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() {
+            let mut j = i;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let n = (j - i).max(1);
+            let m = if r.below(4) == 0 { 1 + r.below(n + 1) } else { n };
+            let mut d = digits(r, m);
+            if m > 1 && r.below(3) != 0 && d.starts_with('0') {
+                d.replace_range(0..1, "1");
+            }
+            out.push_str(&d);
+            i = j;
+        } else {
+            out.push(b[i] as char);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// One token-level mutation of a space-separated example.
+fn mutate_tokens(r: &mut Rng, ex: &str, examples: &[&str]) -> String {
+    let mut toks: Vec<String> = ex.split(' ').map(|s| s.to_string()).collect();
+    let pool_toks: Vec<String> = examples.iter().flat_map(|e| e.split(' ')).map(|s| s.to_string()).collect();
+    let rounds = 1 + r.below(2);
+    for _ in 0..rounds {
+        if toks.is_empty() {
+            toks.push(String::new());
+        }
+        let i = r.below(toks.len());
+        let t = toks[i].clone();
+        let new = match r.below(12) {
+            0 => pick(r, &pool_toks).clone(),
+            1 => rand_digits(r, 5),
+            2 => format!("+{}", rand_digits(r, 4)),
+            3 => format!("-{}", rand_digits(r, 4)),
+            4 => String::new(),
+            5 => format!("{t}{t}"),
+            6 => {
+                let n = 1 + r.below(6);
+                (0..n).map(|_| (b'a' + r.below(26) as u8) as char).collect()
+            }
+            7 => {
+                // drop the token
+                toks.remove(i);
+                continue;
+            }
+            8 => {
+                let x = pick(r, &pool_toks).clone();
+                toks.insert(i, x);
+                continue;
+            }
+            9 => {
+                let j = r.below(toks.len());
+                toks.swap(i, j);
+                continue;
+            }
+            10 => format!("{}{}", t, pick(r, &pool_toks)),
+            _ => reroll_digits(r, &t),
+        };
+        toks[i] = new;
+    }
+    let sep = match r.below(10) {
+        0 => "  ",
+        1 => "\t",
+        _ => " ",
+    };
+    let mut s = toks.join(sep);
+    match r.below(10) {
+        0 => s.insert(0, ' '),
+        1 => s.push(' '),
+        2 => s.push('\t'),
+        _ => {}
+    }
+    s
+}
+
+/// 1..=3 char-level edits (insert / delete / replace) with chars from `pool`.
+fn mutate_chars(r: &mut Rng, ex: &str, pool: &[u8]) -> String {
+    let mut b: Vec<u8> = ex.bytes().collect();
+    for _ in 0..1 + r.below(3) {
+        let i = r.below(b.len() + 1);
+        match r.below(3) {
+            0 => b.insert(i, *pick(r, pool)),
+            1 if i < b.len() => {
+                b.remove(i);
+            }
+            _ if i < b.len() => b[i] = *pick(r, pool),
+            _ => b.push(*pick(r, pool)),
+        }
+    }
+    b.retain(|x| x.is_ascii());
+    String::from_utf8(b).unwrap_or_default()
+}
+
+/// A string for property tests. `bound` is the proof bound (random strings stay within it).
+pub fn gen_test_str(r: &mut Rng, examples: &[&str], bound: usize) -> String {
+    let pool = pool_of(examples);
+    if examples.is_empty() {
+        return match r.below(3) {
+            0 => random_ascii(r, PRINTABLE, bound),
+            _ => random_ascii(r, &pool, bound),
+        };
+    }
+    let ex = *pick(r, examples);
+    match r.below(20) {
+        0..=2 => ex.to_string(),
+        3..=6 => reroll_digits(r, ex),
+        7..=12 => mutate_tokens(r, ex, examples),
+        13..=15 => mutate_chars(r, ex, &pool),
+        16..=17 => random_ascii(r, &pool, bound),
+        _ => random_ascii(r, PRINTABLE, bound),
+    }
+}
+
+/// A string for benchmarks: mostly realistic (examples with fresh numbers), some mutated.
+pub fn gen_bench_str(r: &mut Rng, examples: &[&str], bound: usize) -> String {
+    if examples.is_empty() {
+        return random_ascii(r, PRINTABLE, bound);
+    }
+    let ex = *pick(r, examples);
+    match r.below(10) {
+        0..=6 => reroll_digits(r, ex),
+        7..=8 => mutate_tokens(r, ex, examples),
+        _ => mutate_chars(r, ex, &pool_of(examples)),
+    }
+}
+
+/// Property-test strategy for one string. Shrinking is weak for the seeded variants, so the
+/// short random strings are a separate, shrinkable branch.
+pub fn str_strat(bound: usize, examples: &'static [&'static str]) -> BoxedStrategy<String> {
+    let pool = pool_of(examples);
+    let rand_short = proptest::collection::vec(proptest::sample::select(pool), 0..=bound)
+        .prop_map(|v| String::from_utf8(v).unwrap_or_default());
+    prop_oneof![
+        4 => any::<u64>().prop_map(move |seed| gen_test_str(&mut Rng::new(seed), examples, bound)),
+        1 => rand_short,
+    ]
+    .boxed()
+}
+
+/// Property-test strategy for `&[&str]`: 0..=n strings (edge counts weighted up).
+pub fn strs_strat(n: usize, elem_bound: usize, examples: &'static [&'static str]) -> BoxedStrategy<Vec<String>> {
+    use proptest::collection::vec;
+    prop_oneof![
+        1 => vec(str_strat(elem_bound, examples), 0..=0),
+        1 => vec(str_strat(elem_bound, examples), 1.min(n)..=1.min(n)),
+        5 => vec(str_strat(elem_bound, examples), 0..=n.max(1) * 2),
+    ]
+    .boxed()
+}
+
+/// Short ASCII string for `String` fields of struct parameters.
+pub fn field_str_strat(bound: usize) -> BoxedStrategy<String> {
+    proptest::collection::vec(proptest::sample::select(PRINTABLE.to_vec()), 0..=bound.max(1) * 2)
+        .prop_map(|v| String::from_utf8(v).unwrap_or_default())
+        .boxed()
+}
+
+/// Random short ASCII string for `String` fields of struct parameters (benchmarks).
+pub fn gen_field_str(r: &mut Rng, bound: usize) -> String {
+    random_ascii(r, PRINTABLE, bound.max(1) * 2)
+}
+
+/// Leak a string so benchmark inputs can hold `&'static str` (bounded, short-lived binaries).
+pub fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
+/// Kani string input: N bytes then the length, like `SliceBuf<u8, N>`; bytes are ASCII.
+#[derive(Clone, Copy)]
+pub struct StrBuf<const N: usize> {
+    pub buf: [u8; N],
+    pub len: usize,
+}
+impl<const N: usize> StrBuf<N> {
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
+    }
+}
+impl<const N: usize> Debug for StrBuf<N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.as_str())
+    }
+}
+impl<const N: usize> Feed for StrBuf<N> {
+    fn feed(f: &mut Feeder) -> Self {
+        let mut buf: [u8; N] = std::array::from_fn(|_| u8::feed(f));
+        buf.iter_mut().for_each(|b| *b &= 0x7f);
+        let len = usize::feed(f).min(N);
+        StrBuf { buf, len }
+    }
+}
+
+/// Kani `&[&str]` input: L strings (each N bytes + length), then the count.
+#[derive(Clone, Copy)]
+pub struct StrSliceBuf<const L: usize, const N: usize> {
+    pub items: [StrBuf<N>; L],
+    pub len: usize,
+}
+impl<const L: usize, const N: usize> StrSliceBuf<L, N> {
+    pub fn as_strs(&self) -> Vec<&str> {
+        self.items[..self.len].iter().map(|s| s.as_str()).collect()
+    }
+}
+impl<const L: usize, const N: usize> Debug for StrSliceBuf<L, N> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.as_strs())
+    }
+}
+impl<const L: usize, const N: usize> Feed for StrSliceBuf<L, N> {
+    fn feed(f: &mut Feeder) -> Self {
+        let items = std::array::from_fn(|_| StrBuf::<N>::feed(f));
+        let len = usize::feed(f).min(L);
+        StrSliceBuf { items, len }
+    }
+}
+
 // ---------------------------------------------------------------- proptest
 
 pub fn runner(cases: u32) -> TestRunner {

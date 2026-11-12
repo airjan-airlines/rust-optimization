@@ -25,24 +25,37 @@ const STD_MODULES_OK: &[&str] = &[
     "cmp", "num", "ops", "convert", "hint", "mem", "iter", "option", "result", "primitive", "array", "slice",
     "marker", "default", "clone", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
     "isize", "bool",
+    // v2 (string mode): owned strings and collections in function bodies.
+    "collections", "string", "vec", "str", "char", "borrow", "boxed",
 ];
 const MACROS_OK: &[&str] = &[
     "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "panic", "unreachable",
-    "matches",
+    "matches", "format", "vec",
 ];
 const DERIVES_OK: &[&str] = &["Clone", "Copy", "Debug", "PartialEq", "Eq", "Hash", "PartialOrd", "Ord", "Default"];
 const ATTRS_OK: &[&str] = &["doc", "derive", "inline", "allow", "must_use", "rustfmt", "cold"];
 
+/// Default proof bound for `String` fields inside struct parameters (`@bound p.field N` overrides).
+pub const DEFAULT_FIELD_STR_BOUND: usize = 4;
+
+/// Names banned anywhere (bodies included).
 fn banned_ident(name: &str) -> Option<(&'static str, &'static str)> {
     Some(match name {
         "f32" | "f64" => ("float", "floating point is not supported in v1"),
-        "Vec" | "String" | "Box" | "Rc" | "Arc" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet" | "VecDeque"
-        | "BinaryHeap" | "LinkedList" | "str" => ("heap-type", "heap-allocated types are not allowed"),
+        "Rc" | "Arc" | "LinkedList" => ("heap-type", "shared-ownership pointers and linked lists are not allowed"),
         "Cell" | "RefCell" | "UnsafeCell" | "OnceCell" | "Mutex" | "RwLock" => {
             ("interior-mut", "interior mutability is not allowed")
         }
         _ => return None,
     })
+}
+
+/// Owned heap types: allowed in bodies and return values (v2), but not as parameters.
+fn heap_ident(name: &str) -> bool {
+    matches!(
+        name,
+        "Vec" | "String" | "Box" | "HashMap" | "BTreeMap" | "HashSet" | "BTreeSet" | "VecDeque" | "BinaryHeap" | "str"
+    ) || banned_ident(name).map_or(false, |b| b.0 == "heap-type")
 }
 
 fn std_module_rule(m: &str) -> (&'static str, &'static str) {
@@ -52,9 +65,7 @@ fn std_module_rule(m: &str) -> (&'static str, &'static str) {
             ("io", "I/O, OS and environment access is not allowed")
         }
         "cell" | "sync" => ("interior-mut", "interior mutability is not allowed"),
-        "ptr" | "alloc" | "boxed" | "vec" | "string" | "collections" | "rc" | "intrinsics" => {
-            ("heap-or-unsafe", "pointers, allocation and intrinsics are not allowed")
-        }
+        "ptr" | "alloc" | "rc" | "intrinsics" => ("heap-or-unsafe", "pointers, raw allocation and intrinsics are not allowed"),
         _ => ("disallowed-path", "this std module is not on the allowlist"),
     }
 }
@@ -114,7 +125,11 @@ impl<'a> Rules<'a> {
             _ if leading_colon => {
                 self.push("external-crate", span, format!("`{full}`: external crates are not allowed"));
             }
-            _ if self.scope.locals.contains(root) || PRIM_TYPES.contains(&root) || PRELUDE_OK.contains(&root) => {}
+            _ if self.scope.locals.contains(root)
+                || PRIM_TYPES.contains(&root)
+                || PRELUDE_OK.contains(&root)
+                || root == "char"
+                || (heap_ident(root) && banned_ident(root).is_none()) => {}
             _ => {
                 self.push("external-crate", span, format!("`{full}`: `{root}` is not a local item, primitive or allowed std path"));
             }
@@ -193,6 +208,20 @@ impl<'a> Rules<'a> {
                 Err(_) => self.push("macro", span, "could not parse `matches!` arguments"),
             }
             return;
+        }
+        if name == "vec" {
+            // `vec![x; n]`
+            let rep = |input: syn::parse::ParseStream| -> syn::Result<(Expr, Expr)> {
+                let a: Expr = input.parse()?;
+                let _: syn::Token![;] = input.parse()?;
+                let b: Expr = input.parse()?;
+                Ok((a, b))
+            };
+            if let Ok((a, b)) = syn::parse::Parser::parse2(rep, m.tokens.clone()) {
+                self.visit_expr(&a);
+                self.visit_expr(&b);
+                return;
+            }
         }
         match m.parse_body_with(syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated) {
             Ok(args) => {
@@ -460,15 +489,15 @@ fn value_ty(t: &Type, consts: &HashMap<String, usize>) -> Result<Ty, (&'static s
                 Err(("float-param", format!("`{n}` parameters are not supported in v1")))
             } else if n == "char" {
                 Err(("param-type", "`char` parameters are not supported in v1".into()))
-            } else if banned_ident(&n).is_some() {
-                Err(("heap-param", format!("`{n}` parameters are not allowed (no heap types)")))
+            } else if heap_ident(&n) {
+                Err(("heap-param", format!("`{n}` parameters are not allowed (owned heap types; take `&str` or `&[T]` instead)")))
             } else {
                 Err(("param-type", format!("parameter type `{n}` is not supported; use integers, bool, arrays, slices or tuples")))
             }
         }
         Type::Path(p) => {
             let n = p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-            if banned_ident(&n).is_some() {
+            if heap_ident(&n) {
                 Err(("heap-param", format!("`{}` parameters are not allowed (no heap types)", toks(t))))
             } else {
                 Err(("param-type", format!("parameter type `{}` is not supported", toks(t))))
@@ -493,13 +522,96 @@ fn value_ty(t: &Type, consts: &HashMap<String, usize>) -> Result<Ty, (&'static s
     }
 }
 
-fn param_kind(t: &Type, consts: &HashMap<String, usize>) -> Result<ParamKind, (&'static str, String)> {
+fn is_ref_str(t: &Type) -> bool {
+    match t {
+        Type::Reference(r) => r.mutability.is_none() && r.lifetime.is_none() && matches!(&*r.elem, Type::Path(p) if p.path.is_ident("str")),
+        _ => false,
+    }
+}
+
+/// Field types allowed inside a struct parameter: plain values, `String`, `Option<T>`, nested
+/// local structs. `prefix` is `param.field` for `@bound` lookups.
+fn field_ty(t: &Type, ctx: &ParamCtx, prefix: &str, depth: usize) -> Result<Ty, (&'static str, String)> {
+    if let Type::Path(p) = t {
+        if p.qself.is_none() && p.path.segments.len() == 1 {
+            let seg = &p.path.segments[0];
+            let n = seg.ident.to_string();
+            if n == "String" {
+                let bound = ctx.bounds.get(prefix).copied().unwrap_or(DEFAULT_FIELD_STR_BOUND);
+                return Ok(Ty::Str { bound });
+            }
+            if n == "Option" {
+                if let syn::PathArguments::AngleBracketed(a) = &seg.arguments {
+                    if let Some(syn::GenericArgument::Type(inner)) = a.args.first() {
+                        return Ok(Ty::Opt { inner: Box::new(field_ty(inner, ctx, prefix, depth)?) });
+                    }
+                }
+            }
+            if ctx.structs.contains_key(&n) {
+                return struct_ty(&n, ctx, prefix, depth + 1);
+            }
+        }
+    }
+    value_ty(t, ctx.consts)
+}
+
+fn struct_ty(name: &str, ctx: &ParamCtx, prefix: &str, depth: usize) -> Result<Ty, (&'static str, String)> {
+    if depth > 3 {
+        return Err(("param-type", format!("struct `{name}` nests too deeply for a parameter")));
+    }
+    let s = ctx.structs[name];
+    let mut fields = vec![];
+    for (i, f) in s.fields.iter().enumerate() {
+        let fname = f.ident.as_ref().map(|x| x.to_string()).unwrap_or_else(|| i.to_string());
+        if f.ident.is_none() {
+            return Err(("param-type", format!("struct `{name}`: tuple structs are not supported as parameters")));
+        }
+        let ty = field_ty(&f.ty, ctx, &format!("{prefix}.{fname}"), depth)
+            .map_err(|(r, m)| (r, format!("field `{name}.{fname}`: {m}")))?;
+        fields.push((fname, ty));
+    }
+    Ok(Ty::Struct { name: name.to_string(), fields })
+}
+
+fn max_str_bound(t: &Ty) -> Option<usize> {
+    match t {
+        Ty::Str { bound } => Some(*bound),
+        Ty::Opt { inner } => max_str_bound(inner),
+        Ty::Struct { fields, .. } => fields.iter().filter_map(|f| max_str_bound(&f.1)).max(),
+        _ => None,
+    }
+}
+
+fn str_fields(t: &Ty, path: &str, out: &mut Vec<String>) {
+    match t {
+        Ty::Str { bound } => out.push(format!("`{path}` (at most {bound} bytes)")),
+        Ty::Opt { inner } => str_fields(inner, path, out),
+        Ty::Struct { fields, .. } => fields.iter().for_each(|(n, ft)| str_fields(ft, &format!("{path}.{n}"), out)),
+        _ => {}
+    }
+}
+
+pub struct ParamCtx<'a> {
+    pub consts: &'a HashMap<String, usize>,
+    pub structs: &'a HashMap<String, &'a syn::ItemStruct>,
+    pub bounds: &'a BTreeMap<String, usize>,
+}
+
+fn param_kind(t: &Type, ctx: &ParamCtx, pname: &str) -> Result<ParamKind, (&'static str, String)> {
+    let consts = ctx.consts;
     if let Type::Reference(r) = t {
         if r.lifetime.is_some() {
             return Err(("generics", "explicit lifetimes are not allowed in entry signatures".into()));
         }
         let m = r.mutability.is_some();
+        if is_ref_str(t) {
+            return Ok(ParamKind::Str { bound: 0 });
+        }
         return match &*r.elem {
+            Type::Slice(s) if !m && is_ref_str(&s.elem) => Ok(ParamKind::StrSlice { bound: 0, elem_bound: 0 }),
+            Type::Path(p) if !m && p.qself.is_none() && p.path.segments.len() == 1 && ctx.structs.contains_key(&p.path.segments[0].ident.to_string()) => {
+                Ok(ParamKind::Ref { ty: struct_ty(&p.path.segments[0].ident.to_string(), ctx, pname, 0)? })
+            }
             Type::Slice(s) => {
                 let elem = value_ty(&s.elem, consts)?;
                 Ok(if m { ParamKind::MutSlice { elem, bound: 0 } } else { ParamKind::Slice { elem, bound: 0 } })
@@ -508,7 +620,7 @@ fn param_kind(t: &Type, consts: &HashMap<String, usize>) -> Result<ParamKind, (&
                 Ty::Array { elem, len } => Ok(if m { ParamKind::MutArray { elem: *elem, len } } else { ParamKind::RefArray { elem: *elem, len } }),
                 _ => unreachable!(),
             },
-            _ => Err(("param-type", format!("`{}`: references are only allowed to slices or arrays", toks(t)))),
+            _ => Err(("param-type", format!("`{}`: references are only allowed to `str`, slices, arrays or structs defined in the paste", toks(t)))),
         };
     }
     Ok(ParamKind::Value { ty: value_ty(t, consts)? })
@@ -530,8 +642,8 @@ impl<'a> RetCheck<'a> {
             Type::Path(p) if p.qself.is_none() && p.path.segments.len() == 1 => {
                 let seg = &p.path.segments[0];
                 let n = seg.ident.to_string();
-                if PRIM_TYPES.contains(&n.as_str()) {
-                } else if n == "Option" || n == "Result" {
+                if PRIM_TYPES.contains(&n.as_str()) || n == "String" {
+                } else if n == "Option" || n == "Result" || n == "Vec" {
                     if let syn::PathArguments::AngleBracketed(a) = &seg.arguments {
                         for g in &a.args {
                             if let syn::GenericArgument::Type(t) = g {
@@ -565,15 +677,36 @@ impl<'ast> Visit<'ast> for Idents {
     }
 }
 
+fn doc_text(attr: &syn::Attribute) -> Option<String> {
+    if !attr.path().is_ident("doc") {
+        return None;
+    }
+    let syn::Meta::NameValue(nv) = &attr.meta else { return None };
+    let Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
+    Some(s.value().trim().to_string())
+}
+
 pub struct Annot {
     pub bounds: BTreeMap<String, usize>,
+    /// Second number of `@bound v L E` (per-element bound of `&[&str]`).
+    pub elem_bounds: BTreeMap<String, usize>,
     pub requires: Vec<String>,
     pub unwind: Option<u32>,
     pub benches: Vec<BenchInput>,
+    pub examples: BTreeMap<String, Vec<String>>,
+    pub solver: Option<String>,
 }
 
 fn parse_annotations(f: &syn::ItemFn, rules: &mut Rules, v: &mut Vec<Violation>) -> Annot {
-    let mut a = Annot { bounds: BTreeMap::new(), requires: vec![], unwind: None, benches: vec![] };
+    let mut a = Annot {
+        bounds: BTreeMap::new(),
+        elem_bounds: BTreeMap::new(),
+        requires: vec![],
+        unwind: None,
+        benches: vec![],
+        examples: BTreeMap::new(),
+        solver: None,
+    };
     for attr in &f.attrs {
         if !attr.path().is_ident("doc") {
             continue;
@@ -593,17 +726,49 @@ fn parse_annotations(f: &syn::ItemFn, rules: &mut Rules, v: &mut Vec<Violation>)
         match kw {
             "@bound" => {
                 let parts: Vec<&str> = rest.split_whitespace().collect();
+                let num = |n: &str, v: &mut Vec<Violation>| -> Option<usize> {
+                    match n.parse::<usize>() {
+                        Ok(n) if n <= MAX_LEN => Some(n),
+                        Ok(n) => {
+                            v.push(Violation::new("bound-too-large", line, format!("@bound {rest}: {n} exceeds the maximum of {MAX_LEN}")));
+                            None
+                        }
+                        Err(_) => {
+                            v.push(Violation::new("annotation", line, format!("@bound expects `<param> <N>` (or `<param> <L> <E>` for `&[&str]`), got `{rest}`")));
+                            None
+                        }
+                    }
+                };
                 match parts.as_slice() {
-                    [p, n] => match n.parse::<usize>() {
-                        Ok(n) if n <= MAX_LEN => {
+                    [p, n] => {
+                        if let Some(n) = num(n, v) {
                             a.bounds.insert(p.to_string(), n);
                         }
-                        Ok(n) => v.push(Violation::new("bound-too-large", line, format!("@bound {p} {n}: the maximum is {MAX_LEN}"))),
-                        Err(_) => v.push(Violation::new("annotation", line, format!("@bound expects `<param> <N>`, got `{rest}`"))),
-                    },
+                    }
+                    [p, n, e] => {
+                        if let (Some(n), Some(e)) = (num(n, v), num(e, v)) {
+                            a.bounds.insert(p.to_string(), n);
+                            a.elem_bounds.insert(p.to_string(), e);
+                        }
+                    }
                     _ => v.push(Violation::new("annotation", line, format!("@bound expects `<param> <N>`, got `{rest}`"))),
                 }
             }
+            "@example" => {
+                // `@example <param> "<string literal>"`
+                let (p, lit) = match rest.find(char::is_whitespace) {
+                    Some(i) => (&rest[..i], rest[i..].trim()),
+                    None => (rest, ""),
+                };
+                match syn::parse_str::<syn::LitStr>(lit) {
+                    Ok(s) => a.examples.entry(p.to_string()).or_default().push(s.value()),
+                    Err(_) => v.push(Violation::new("annotation", line, format!("@example expects `<param> \"<string literal>\"`, got `{rest}`"))),
+                }
+            }
+            "@solver" => match rest {
+                "cadical" | "kissat" | "minisat" | "bitwuzla" | "z3" | "cvc5" => a.solver = Some(rest.to_string()),
+                _ => v.push(Violation::new("annotation", line, format!("@solver: unknown solver `{rest}`"))),
+            },
             "@requires" => match syn::parse_str::<Expr>(rest) {
                 Ok(e) => {
                     let before = rules.v.len();
@@ -828,6 +993,14 @@ pub fn check_paste(src: &str) -> CheckResult {
     v.extend(check_recursion(&file));
 
     let consts = const_values(&file);
+    let structs: HashMap<String, &syn::ItemStruct> = file
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Struct(s) => Some((s.ident.to_string(), s)),
+            _ => None,
+        })
+        .collect();
     let local_types: BTreeSet<String> = file
         .items
         .iter()
@@ -861,6 +1034,68 @@ pub fn check_paste(src: &str) -> CheckResult {
         }
     }
 
+    // `/// @model_of <pub fn>` on a private fn: a proof model for that entry.
+    let pub_names: BTreeSet<String> = pub_fns.iter().map(|f| f.sig.ident.to_string()).collect();
+    let mut models: BTreeMap<String, String> = BTreeMap::new();
+    let mut model_starts: Vec<usize> = vec![];
+    for it in &file.items {
+        let Item::Fn(f) = it else { continue };
+        for attr in &f.attrs {
+            let Some(text) = doc_text(attr) else { continue };
+            let Some(target) = text.strip_prefix("@model_of") else { continue };
+            let target = target.trim().to_string();
+            let line = line_of(attr.span());
+            let name = f.sig.ident.to_string();
+            if is_pub(&f.vis) {
+                v.push(Violation::new("annotation", line, format!("@model_of: the model `{name}` must be a private fn")));
+            } else if !pub_names.contains(&target) {
+                v.push(Violation::new("annotation", line, format!("@model_of names `{target}`, which is not a `pub fn` of the paste")));
+            } else if models.contains_key(&target) {
+                v.push(Violation::new("annotation", line, format!("`{target}` already has a model")));
+            } else {
+                let tf = pub_fns.iter().find(|p| p.sig.ident == target.as_str()).unwrap();
+                let same = toks(&tf.sig.inputs) == toks(&f.sig.inputs) && toks(&tf.sig.output) == toks(&f.sig.output);
+                // The lemma must cover every input any caller could pass, so only scalar
+                // parameters without @requires qualify (no length bounds to fall outside of).
+                let total = tf.sig.inputs.iter().all(|a| match a {
+                    FnArg::Typed(pt) => matches!(&*pt.ty, Type::Path(tp) if tp.qself.is_none() && tp.path.segments.len() == 1 && PRIM_TYPES.contains(&tp.path.segments[0].ident.to_string().as_str())),
+                    _ => false,
+                }) && !tf.attrs.iter().filter_map(doc_text).any(|t| t.starts_with("@requires"));
+                if !total {
+                    v.push(Violation::new("annotation", line, format!("@model_of {target}: models are only supported for functions whose parameters are all plain integers/bool/char with no @requires, so the lemma covers every possible call")));
+                } else if !same {
+                    v.push(Violation::new("annotation", line, format!("@model_of {target}: `{name}` must have exactly the same parameters and return type")));
+                } else {
+                    models.insert(target, name);
+                    model_starts.push(LineMap::new(src).offset(f.sig.span().start()));
+                }
+            }
+        }
+    }
+    // Call graph over the paste's fns (single-segment paths naming a local fn).
+    let fn_names: BTreeSet<String> = file.items.iter().filter_map(|i| match i {
+        Item::Fn(f) => Some(f.sig.ident.to_string()),
+        _ => None,
+    }).collect();
+    let mut calls: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for it in &file.items {
+        if let Item::Fn(f) = it {
+            let mut c = Calls { fns: &fn_names, out: BTreeSet::new() };
+            c.visit_block(&f.block);
+            calls.insert(f.sig.ident.to_string(), c.out);
+        }
+    }
+    let reach = |start: &str| -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut work: Vec<String> = calls.get(start).map(|s| s.iter().cloned().collect()).unwrap_or_default();
+        while let Some(n) = work.pop() {
+            if seen.insert(n.clone()) {
+                work.extend(calls.get(&n).into_iter().flatten().cloned());
+            }
+        }
+        seen
+    };
+
     let hints = slow_hints(&file);
     let mut entries = vec![];
     let mut sig_idents = BTreeSet::new();
@@ -891,13 +1126,26 @@ pub fn check_paste(src: &str) -> CheckResult {
                     let mut idents = Idents { out: BTreeSet::new() };
                     idents.visit_type(&pt.ty);
                     sig_idents.extend(idents.out);
-                    match param_kind(&pt.ty, &consts) {
+                    let ctx = ParamCtx { consts: &consts, structs: &structs, bounds: &ann.bounds };
+                    match param_kind(&pt.ty, &ctx, &pname) {
                         Ok(mut kind) => {
                             match &mut kind {
                                 ParamKind::Slice { bound, .. } | ParamKind::MutSlice { bound, .. } => match ann.bounds.get(&pname) {
                                     Some(b) => *bound = *b,
                                     None => v.push(Violation::new("missing-bound", pline, format!("slice parameter `{pname}` needs a `/// @bound {pname} <N>` annotation"))),
                                 },
+                                ParamKind::Str { bound } => match ann.bounds.get(&pname) {
+                                    Some(b) => *bound = *b,
+                                    None => v.push(Violation::new("missing-bound", pline, format!("string parameter `{pname}` needs a `/// @bound {pname} <N>` annotation (max length in bytes for proofs)"))),
+                                },
+                                ParamKind::StrSlice { bound, elem_bound } => match (ann.bounds.get(&pname), ann.elem_bounds.get(&pname)) {
+                                    (Some(b), Some(e)) => {
+                                        *bound = *b;
+                                        *elem_bound = *e;
+                                    }
+                                    _ => v.push(Violation::new("missing-bound", pline, format!("`{pname}: &[&str]` needs `/// @bound {pname} <L> <E>`: at most L strings of at most E bytes"))),
+                                },
+                                ParamKind::Ref { .. } => {}
                                 _ => {
                                     if ann.bounds.contains_key(&pname) {
                                         v.push(Violation::new("annotation", fline, format!("@bound {pname}: only slice parameters take a bound")));
@@ -912,8 +1160,14 @@ pub fn check_paste(src: &str) -> CheckResult {
             }
         }
         for b in ann.bounds.keys() {
-            if !params.iter().any(|p| &p.name == b) && !f.sig.inputs.iter().any(|a| matches!(a, FnArg::Typed(pt) if toks(&pt.pat) == *b)) {
+            let root = b.split('.').next().unwrap_or(b);
+            if !params.iter().any(|p| p.name == root) && !f.sig.inputs.iter().any(|a| matches!(a, FnArg::Typed(pt) if toks(&pt.pat) == root)) {
                 v.push(Violation::new("annotation", fline, format!("@bound names unknown parameter `{b}`")));
+            }
+        }
+        for p in ann.examples.keys() {
+            if !params.iter().any(|x| &x.name == p && x.kind.has_str()) {
+                v.push(Violation::new("annotation", fline, format!("@example names `{p}`, which is not a string parameter")));
             }
         }
         let ret_src = match &f.sig.output {
@@ -931,7 +1185,9 @@ pub fn check_paste(src: &str) -> CheckResult {
         };
         // Default unwind: largest slice bound / array length + 2, or 66 with no slices.
         let max_slice = params.iter().filter_map(|p| match &p.kind {
-            ParamKind::Slice { bound, .. } | ParamKind::MutSlice { bound, .. } => Some(*bound),
+            ParamKind::Slice { bound, .. } | ParamKind::MutSlice { bound, .. } | ParamKind::Str { bound } => Some(*bound),
+            ParamKind::StrSlice { bound, elem_bound } => Some(*bound.max(elem_bound)),
+            ParamKind::Ref { ty } => max_str_bound(ty),
             _ => None,
         }).max();
         let max_arr = params.iter().filter_map(|p| match &p.kind {
@@ -958,13 +1214,36 @@ pub fn check_paste(src: &str) -> CheckResult {
         }).trim().trim_end_matches("{}").trim());
         let mut entry_hints = hints.clone();
         if params.iter().any(|p| match &p.kind {
-            ParamKind::Value { ty } => ty.is_wide(),
+            ParamKind::Value { ty } | ParamKind::Ref { ty } => ty.is_wide(),
             ParamKind::RefArray { elem, .. } | ParamKind::Slice { elem, .. } | ParamKind::MutSlice { elem, .. } | ParamKind::MutArray { elem, .. } => elem.is_wide(),
+            ParamKind::Str { .. } | ParamKind::StrSlice { .. } => false,
         }) && !entry_hints.iter().any(|h| h.contains("128")) {
             entry_hints.push("128-bit integers".into());
         }
+        let mut assumptions = vec![];
+        for p in &params {
+            match &p.kind {
+                ParamKind::Str { bound } => assumptions.push(format!("`{}` is ASCII text of at most {bound} bytes", p.name)),
+                ParamKind::StrSlice { bound, elem_bound } => {
+                    assumptions.push(format!("`{}` holds at most {bound} strings, each ASCII text of at most {elem_bound} bytes", p.name))
+                }
+                ParamKind::Ref { ty } if ty.has_str() => {
+                    let mut fs = vec![];
+                    str_fields(ty, &p.name, &mut fs);
+                    assumptions.push(format!("string fields are ASCII: {}", fs.join(", ")));
+                }
+                _ => {}
+            }
+        }
+        let model_stubs: Vec<(String, String)> = reach(&name)
+            .into_iter()
+            .filter(|g| *g != name)
+            .filter_map(|g| models.get(&g).map(|m| (g.clone(), m.clone())))
+            .collect();
+        for (g, m) in &model_stubs {
+            assumptions.push(format!("inside the reference, `{g}` is replaced by its model `{m}`, which the lemma harness `lemma_{g}` proves equal to `{g}` within `{g}`'s own bounds"));
+        }
         entries.push(Entry {
-            name,
             signature,
             bounds: ann.bounds,
             requires: ann.requires,
@@ -974,6 +1253,12 @@ pub fn check_paste(src: &str) -> CheckResult {
             benches: ann.benches,
             line: fline,
             slow_hints: entry_hints,
+            examples: ann.examples,
+            assumptions,
+            kani_solver: ann.solver,
+            model: models.get(&name).cloned(),
+            model_stubs,
+            name,
         });
     }
     v.extend(rules.v);
@@ -1041,7 +1326,14 @@ pub fn check_paste(src: &str) -> CheckResult {
     );
     let mut spans: Vec<Span> = file.items.iter().filter(|i| item_name(i).map(|n| frozen.contains(&n)).unwrap_or(false)).map(|i| i.span()).collect();
     spans.extend(inner_attr_spans(&file));
-    let reference_rs = format!("{MODULE_HEADER}{}", blank_spans(src, &spans));
+    let mut body = blank_spans(src, &spans);
+    // Models are called from the harness module, so they must be visible crate-wide.
+    // Blanking keeps byte offsets, so the offsets taken from `src` still apply.
+    model_starts.sort_unstable();
+    for off in model_starts.into_iter().rev() {
+        body.insert_str(off, "pub(crate) ");
+    }
+    let reference_rs = format!("{MODULE_HEADER}{body}");
     let frozen_list = file
         .items
         .iter()

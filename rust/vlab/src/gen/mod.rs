@@ -11,6 +11,10 @@ const T_CORE: &str = include_str!("../../../template/core/Cargo.toml");
 const T_CORE_LIB: &str = include_str!("../../../template/core/src/lib.rs");
 const T_RUNNER: &str = include_str!("../../../template/runner/Cargo.toml");
 const T_RUNNER_LIB: &str = include_str!("../../../template/runner/src/lib.rs");
+/// Kani-friendly models of std internals, used as `#[kani::stub]`s in string harnesses.
+pub const T_MODELS: &str = include_str!("../../../template/core/kani/models.rs");
+/// Differential test of every model against the real std function (`vlab models`).
+const T_MODELS_TEST: &str = include_str!("../../../template/runner/src/bin/vlab_models.rs");
 
 fn write(p: &Path, s: &str) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
@@ -31,13 +35,18 @@ pub fn write_workspace(out: &Path, paste: &str, an: &Analysis) -> std::io::Resul
         ("core/src/best.rs", an.reference_rs.clone()),
         ("core/src/candidate.rs", an.reference_rs.clone()),
         ("core/kani/harnesses.rs", kani::harnesses(&an.entries)),
+        ("core/kani/models.rs", T_MODELS.to_string()),
         ("runner/Cargo.toml", T_RUNNER.to_string()),
-        ("runner/src/lib.rs", T_RUNNER_LIB.to_string()),
+        ("runner/src/lib.rs", format!("{T_RUNNER_LIB}\npub mod gen_types;\n")),
+        ("runner/src/gen_types.rs", runner::gen_types(&an.entries)),
+        ("runner/src/bin/vlab_models.rs", T_MODELS_TEST.to_string()),
         ("runner/src/bin/vlab_proptest.rs", runner::proptest_bin(&an.entries)),
         ("runner/src/bin/vlab_bench.rs", runner::bench_bin(&an.entries)),
         ("runner/src/bin/vlab_replay.rs", runner::replay_bin(&an.entries)),
     ];
     fs::create_dir_all(out.join("logs"))?;
+    // Lemma results belong to the reference this workspace was generated from.
+    let _ = fs::remove_file(out.join("logs").join("lemmas.json"));
     let mut names = vec![];
     for (rel, body) in files {
         write(&out.join(rel), &body)?;

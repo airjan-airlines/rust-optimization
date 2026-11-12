@@ -5,26 +5,154 @@ use crate::model::*;
 /// Proptest value type for a parameter.
 fn pt_ty(p: &Param) -> String {
     match &p.kind {
-        ParamKind::Value { ty } => ty.rust(),
+        ParamKind::Value { ty } | ParamKind::Ref { ty } => ty.rust(),
         ParamKind::RefArray { elem, len } | ParamKind::MutArray { elem, len } => format!("[{}; {len}]", elem.rust()),
         ParamKind::Slice { elem, .. } | ParamKind::MutSlice { elem, .. } => format!("Vec<{}>", elem.rust()),
+        ParamKind::Str { .. } => "String".into(),
+        ParamKind::StrSlice { .. } => "Vec<String>".into(),
     }
 }
 
-/// Fixed-size storage type (bench + replay).
-fn buf_ty(p: &Param) -> String {
+/// Storage type for bench (`replay == false`: fixed-size, or owned/leaked strings built from
+/// examples) and replay (`replay == true`: mirrors Kani's `kani::any()` call order).
+fn buf_ty(p: &Param, replay: bool) -> String {
     match &p.kind {
-        ParamKind::Value { ty } => ty.rust(),
+        ParamKind::Value { ty } | ParamKind::Ref { ty } => ty.rust(),
         ParamKind::RefArray { elem, len } | ParamKind::MutArray { elem, len } => format!("[{}; {len}]", elem.rust()),
         ParamKind::Slice { elem, bound } | ParamKind::MutSlice { elem, bound } => format!("SliceBuf<{}, {bound}>", elem.rust()),
+        ParamKind::Str { bound } => if replay { format!("StrBuf<{bound}>") } else { "String".into() },
+        ParamKind::StrSlice { bound, elem_bound } => {
+            if replay { format!("StrSliceBuf<{bound}, {elem_bound}>") } else { "Vec<&'static str>".into() }
+        }
     }
 }
 
-fn pt_strat(p: &Param) -> String {
+/// Name of the generated `&[&str]` const holding a parameter's `@example`s.
+fn ex_const(e: &Entry, p: &Param) -> String {
+    format!("EX_{}_{}", e.name.to_uppercase(), p.name.to_uppercase())
+}
+
+/// `const EX_..: &[&str] = &[...];` for every string parameter.
+fn ex_consts(entries: &[Entry]) -> String {
+    let mut s = String::new();
+    for e in entries {
+        for p in e.params.iter().filter(|p| matches!(p.kind, ParamKind::Str { .. } | ParamKind::StrSlice { .. })) {
+            let ex = e.examples.get(&p.name).cloned().unwrap_or_default();
+            s += &format!("const {}: &[&str] = &{:?};\n", ex_const(e, p), ex);
+        }
+    }
+    s
+}
+
+/// Bench generator expression for one parameter (uses `rng`).
+fn bench_gen(e: &Entry, p: &Param) -> String {
+    match &p.kind {
+        ParamKind::Str { bound } => format!("gen_bench_str(&mut rng, {}, {bound})", ex_const(e, p)),
+        ParamKind::StrSlice { bound, elem_bound } => format!(
+            "{{ let k = 1 + rng.below({}); (0..k).map(|_| leak(gen_bench_str(&mut rng, {}, {elem_bound}))).collect::<Vec<&'static str>>() }}",
+            (*bound).max(16),
+            ex_const(e, p)
+        ),
+        _ => "Gen::gen(&mut rng)".into(),
+    }
+}
+
+fn pt_strat(e: &Entry, p: &Param) -> String {
     match &p.kind {
         ParamKind::Slice { elem, bound } | ParamKind::MutSlice { elem, bound } => format!("slice_strat::<{}>({bound})", elem.rust()),
+        ParamKind::Str { bound } => format!("str_strat({bound}, {})", ex_const(e, p)),
+        ParamKind::StrSlice { bound, elem_bound } => format!("strs_strat({bound}, {elem_bound}, {})", ex_const(e, p)),
         _ => format!("<{} as Strat>::strat()", pt_ty(p)),
     }
+}
+
+// ---------------------------------------------------------------- struct parameters
+
+fn collect_structs(t: &Ty, out: &mut Vec<Ty>) {
+    match t {
+        Ty::Struct { name, fields } => {
+            for f in fields {
+                collect_structs(&f.1, out);
+            }
+            if !out.iter().any(|x| matches!(x, Ty::Struct { name: n, .. } if n == name)) {
+                out.push(t.clone());
+            }
+        }
+        Ty::Opt { inner } => collect_structs(inner, out),
+        Ty::Array { elem, .. } => collect_structs(elem, out),
+        Ty::Tuple { elems } => elems.iter().for_each(|e| collect_structs(e, out)),
+        _ => {}
+    }
+}
+
+/// Every struct type used by a `&T` parameter, dependencies first.
+pub fn param_structs(entries: &[Entry]) -> Vec<Ty> {
+    let mut out = vec![];
+    for e in entries {
+        for p in &e.params {
+            if let ParamKind::Ref { ty } = &p.kind {
+                collect_structs(ty, &mut out);
+            }
+        }
+    }
+    out
+}
+
+fn strat_expr(t: &Ty) -> String {
+    match t {
+        Ty::Str { bound } => format!("field_str_strat({bound})"),
+        Ty::Opt { inner } => format!("proptest::option::of({}).boxed()", strat_expr(inner)),
+        _ => format!("<{} as Strat>::strat()", t.rust()),
+    }
+}
+fn gen_expr(t: &Ty) -> String {
+    match t {
+        Ty::Str { bound } => format!("gen_field_str(r, {bound})"),
+        Ty::Opt { inner } => format!("{{ let x = {}; if r.next() & 1 == 1 {{ Some(x) }} else {{ None }} }}", gen_expr(inner)),
+        _ => format!("<{} as Gen>::gen(r)", t.rust()),
+    }
+}
+/// Must mirror `kani_expr` in gen/kani.rs call for call.
+fn feed_expr(t: &Ty) -> String {
+    match t {
+        Ty::Str { bound } => format!("StrBuf::<{bound}>::feed(f).as_str().to_string()"),
+        Ty::Opt { inner } => format!("{{ let x = {}; if bool::feed(f) {{ Some(x) }} else {{ None }} }}", feed_expr(inner)),
+        _ => format!("<{} as Feed>::feed(f)", t.rust()),
+    }
+}
+
+/// `runner/src/gen_types.rs`: Strat / Gen / Feed for struct parameter types (they must live
+/// in the runner lib because of the orphan rule).
+pub fn gen_types(entries: &[Entry]) -> String {
+    let mut s = String::from(
+        "//! Generated by vlab gen: input generators for struct parameters.\n#![allow(unused_imports)]\nuse crate::*;\nuse proptest::prelude::{BoxedStrategy, Strategy};\nuse vlab_core::types::*;\n\n",
+    );
+    for t in param_structs(entries) {
+        let Ty::Struct { name, fields } = &t else { continue };
+        let names: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+        let strats: Vec<String> = fields.iter().map(|f| strat_expr(&f.1)).collect();
+        // proptest tuples go up to 12; nest pairs beyond that.
+        let (tuple, pat) = if fields.len() <= 12 {
+            (format!("({},)", strats.join(", ")), format!("({},)", names.join(", ")))
+        } else {
+            let mut tu = String::from("()");
+            let mut pa = String::from("()");
+            for (st, n) in strats.iter().zip(&names) {
+                tu = format!("({tu}, {st})");
+                pa = format!("({pa}, {n})");
+            }
+            (tu, pa)
+        };
+        s += &format!(
+            "impl Strat for {name} {{\n    fn strat() -> BoxedStrategy<Self> {{\n        {tuple}.prop_map(|{pat}| {name} {{ {} }}).boxed()\n    }}\n}}\n",
+            names.join(", ")
+        );
+        let gens: Vec<String> = fields.iter().map(|(n, ft)| format!("{n}: {}", gen_expr(ft))).collect();
+        s += &format!("impl Gen for {name} {{\n    fn gen(r: &mut Rng) -> Self {{\n        {name} {{ {} }}\n    }}\n}}\n", gens.join(", "));
+        let feeds: String = fields.iter().map(|(n, ft)| format!("        let {n} = {};\n", feed_expr(ft))).collect();
+        s += &format!("impl Feed for {name} {{\n    fn feed(f: &mut Feeder) -> Self {{\n{feeds}        {name} {{ {} }}\n    }}\n}}\n\n", names.join(", "));
+    }
+    s
 }
 
 fn tuple_pat(e: &Entry) -> String {
@@ -43,7 +171,7 @@ fn requires_expr(e: &Entry, storage: &str) -> String {
         let n = &p.name;
         match &p.kind {
             ParamKind::Value { .. } => {}
-            ParamKind::RefArray { .. } | ParamKind::MutArray { .. } => views += &format!("let {n} = &{n}; "),
+            ParamKind::RefArray { .. } | ParamKind::MutArray { .. } | ParamKind::Ref { .. } => views += &format!("let {n} = &{n}; "),
             ParamKind::Slice { elem, .. } | ParamKind::MutSlice { elem, .. } => {
                 if storage == "pt" {
                     views += &format!("let {n}: &[{}] = &{n}[..]; ", elem.rust());
@@ -51,6 +179,12 @@ fn requires_expr(e: &Entry, storage: &str) -> String {
                     views += &format!("let {n}: &[{}] = {n}.as_slice(); ", elem.rust());
                 }
             }
+            ParamKind::Str { .. } => views += &format!("let {n}: &str = {n}.as_str(); "),
+            ParamKind::StrSlice { .. } => match storage {
+                "pt" => views += &format!("let {n}__v: Vec<&str> = {n}.iter().map(|s| s.as_str()).collect(); let {n}: &[&str] = &{n}__v[..]; "),
+                "replay" => views += &format!("let {n}__v = {n}.as_strs(); let {n}: &[&str] = &{n}__v[..]; "),
+                _ => views += &format!("let {n}: &[&str] = &{n}[..]; "),
+            },
         }
     }
     let req = e.requires.iter().map(|r| format!("({r})")).collect::<Vec<_>>().join(" && ");
@@ -68,7 +202,19 @@ fn call(e: &Entry, module: &str, storage: &str, byref: bool) -> String {
         let n = &p.name;
         match &p.kind {
             ParamKind::Value { .. } => args.push(format!("{d}{n}")),
-            ParamKind::RefArray { .. } => args.push(if byref { n.clone() } else { format!("&{n}") }),
+            ParamKind::RefArray { .. } | ParamKind::Ref { .. } => args.push(if byref { n.clone() } else { format!("&{n}") }),
+            ParamKind::Str { .. } => args.push(if storage == "pt" { format!("&{n}[..]") } else { format!("{n}.as_str()") }),
+            ParamKind::StrSlice { .. } => match storage {
+                "pt" => {
+                    pre += &format!("let {n}__v: Vec<&str> = {n}.iter().map(|s| s.as_str()).collect(); ");
+                    args.push(format!("&{n}__v[..]"));
+                }
+                "replay" => {
+                    pre += &format!("let {n}__v = {n}.as_strs(); ");
+                    args.push(format!("&{n}__v[..]"));
+                }
+                _ => args.push(format!("&{n}[..]")),
+            },
             ParamKind::Slice { .. } => args.push(if storage == "pt" { format!("&{n}[..]") } else { format!("{n}.as_slice()") }),
             ParamKind::MutSlice { .. } => {
                 if storage == "pt" {
@@ -110,7 +256,7 @@ fn input_fmt(e: &Entry, storage: &str) -> String {
     let mut args = vec![];
     for p in &e.params {
         fmts.push(format!("{} = {{:?}}", p.name));
-        args.push(if p.kind.is_slice() && storage == "buf" { format!("{}.as_slice()", p.name) } else { p.name.clone() });
+        args.push(if p.kind.is_slice() && storage != "pt" { format!("{}.as_slice()", p.name) } else { p.name.clone() });
     }
     if args.is_empty() {
         "String::from(\"()\")".into()
@@ -133,14 +279,15 @@ fn out_label(e: &Entry) -> String {
 pub fn proptest_bin(entries: &[Entry]) -> String {
     let mut s = String::from(
         "//! Generated by vlab gen: differential property tests, reference vs candidate.\n\
-         use vlab_runner::*;\nuse vlab_runner::proptest::prelude::*;\nuse vlab_runner::proptest::test_runner::TestError;\nuse std::time::Instant;\n\n",
+         use vlab_runner::*;\n#[allow(unused_imports)]\nuse vlab_core::types::*;\nuse vlab_runner::proptest::prelude::*;\nuse vlab_runner::proptest::test_runner::TestError;\nuse std::time::Instant;\n\n",
     );
+    s += &ex_consts(entries);
     for e in entries {
         let pat = tuple_pat(e);
         let strat = if e.params.is_empty() {
             "Just(())".to_string()
         } else {
-            let ss: Vec<String> = e.params.iter().map(pt_strat).collect();
+            let ss: Vec<String> = e.params.iter().map(|p| pt_strat(e, p)).collect();
             format!("({}{})", ss.join(", "), if ss.len() == 1 { "," } else { "" })
         };
         let pat_in = if e.params.is_empty() { "_unit".to_string() } else { pat.clone() };
@@ -196,19 +343,24 @@ pub fn proptest_bin(entries: &[Entry]) -> String {
 pub fn bench_bin(entries: &[Entry]) -> String {
     let mut s = String::from(
         "//! Generated by vlab gen: interleaved benchmark of reference, best and candidate.\n\
-         use vlab_runner::*;\nuse std::hint::black_box;\n\n",
+         use vlab_runner::*;\n#[allow(unused_imports)]\nuse vlab_core::types::*;\nuse std::hint::black_box;\n\n",
     );
+    s += &ex_consts(entries);
     for e in entries {
         let names: Vec<String> = e.params.iter().map(|p| p.name.clone()).collect();
-        let tys: Vec<String> = e.params.iter().map(buf_ty).collect();
+        let tys: Vec<String> = e.params.iter().map(|p| buf_ty(p, false)).collect();
         let tuple_ty = format!("({}{})", tys.join(", "), if tys.len() == 1 { "," } else { "" });
         let pat = tuple_pat(e);
-        let gens: String = e.params.iter().map(|p| format!("let {}: {} = Gen::gen(&mut rng); ", p.name, buf_ty(p))).collect();
+        let gens: String = e.params.iter().map(|p| format!("let {}: {} = {}; ", p.name, buf_ty(p, false), bench_gen(e, p))).collect();
         let mut extras = String::new();
         for b in &e.benches {
             let conv: Vec<String> = e.params.iter().map(|p| match &p.kind {
                 ParamKind::Slice { elem, bound } | ParamKind::MutSlice { elem, bound } => {
                     format!("SliceBuf::<{}, {bound}>::from_slice(AsRef::<[{}]>::as_ref(&{}))", elem.rust(), elem.rust(), p.name)
+                }
+                ParamKind::Str { .. } => format!("String::from({})", p.name),
+                ParamKind::StrSlice { .. } => {
+                    format!("AsRef::<[&str]>::as_ref(&{}).iter().map(|s| leak(s.to_string())).collect::<Vec<&'static str>>()", p.name)
                 }
                 _ => p.name.clone(),
             }).collect();
@@ -220,7 +372,7 @@ pub fn bench_bin(entries: &[Entry]) -> String {
                 b.name
             );
         }
-        let body = |m: &str| format!("for {pat} in inp.iter() {{ black_box({}); }}", call(e, m, "buf", true));
+        let body = |m: &str| format!("for {pat} in inp.iter() {{ black_box({}); }}", call(e, m, "bench", true));
         let blackbox_args = |m: &str| body(m);
         s += &format!(
             r#"fn bench_{f}(n: usize, seed: u64, rounds: usize) -> String {{
@@ -251,7 +403,7 @@ pub fn bench_bin(entries: &[Entry]) -> String {
 "#,
             f = e.name,
             fq = format!("\\\"{}\\\"", e.name),
-            req = requires_expr(e, "buf"),
+            req = requires_expr(e, "bench"),
             br = blackbox_args("reference"),
             bb = blackbox_args("best"),
             bc = blackbox_args("candidate"),
@@ -271,10 +423,10 @@ pub fn bench_bin(entries: &[Entry]) -> String {
 pub fn replay_bin(entries: &[Entry]) -> String {
     let mut s = String::from(
         "//! Generated by vlab gen: replay a Kani concrete-playback input through both versions.\n\
-         //! Usage: vlab_replay <fn> <hex-bytes-per-any-call>...\nuse vlab_runner::*;\n\n",
+         //! Usage: vlab_replay <fn> <hex-bytes-per-any-call>...\nuse vlab_runner::*;\n#[allow(unused_imports)]\nuse vlab_core::types::*;\n\n",
     );
     for e in entries {
-        let feeds: String = e.params.iter().map(|p| format!("    let {}: {} = Feed::feed(&mut fd);\n", p.name, buf_ty(p))).collect();
+        let feeds: String = e.params.iter().map(|p| format!("    let {}: {} = Feed::feed(&mut fd);\n", p.name, buf_ty(p, true))).collect();
         s += &format!(
             r#"fn replay_{f}(vals: Vec<Vec<u8>>) -> String {{
     let mut fd = Feeder::new(vals);
@@ -288,9 +440,9 @@ pub fn replay_bin(entries: &[Entry]) -> String {
 
 "#,
             f = e.name,
-            input = input_fmt(e, "buf"),
-            cr = call(e, "reference", "buf", false),
-            cc = call(e, "candidate", "buf", false),
+            input = input_fmt(e, "replay"),
+            cr = call(e, "reference", "replay", false),
+            cc = call(e, "candidate", "replay", false),
             label = format!("{:?}", out_label(e)),
         );
     }
