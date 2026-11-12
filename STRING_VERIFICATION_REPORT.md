@@ -30,6 +30,31 @@ Kani 0.68.0 / CBMC 6.11, one Kani job at a time, each under a memory guard (4–
   status 1000; all 10,000 property tests pass). The other is a bug property tests catch
   (`normalize_path` treats empty segments as numbers).
 
+**End-to-end results**
+
+- `vlab corpus-test`: **all 24 rows pass** (varint, sort8, access_log, `_invalid`,
+  `_bad_reference`). access_log rows: reference sanity proved (status_class 15.9 s, is_error
+  9.9 s, others skipped as tested-only); known_good proved (22.4 s + 11.8 s solve); the
+  status-1000 bug was caught by Kani (`status = 1000` → `":xx"`); the empty-segment bug was
+  caught by property tests.
+- Orchestrator, scripted proposer (`run access_log --proposer scripted --max-attempts 3
+  --kani-timeout 120`, 532 s total): setup marks 4 functions tested-only (parse_line, summarize,
+  users_with_errors: 120 s timeouts; normalize_path: memory cap at 28 s) and proves
+  status_class / is_error. Attempt 1 was rejected by property tests, attempt 2 by a Kani
+  counterexample, and attempt 3 was accepted with "proved equivalent within the bounds:
+  `status_class`, `is_error`; changed but property-tested only (no proof): `parse_line`,
+  `normalize_path`, `summarize`, `users_with_errors`". Final speedups: parse_line x5.3,
+  normalize_path x5.9, status_class x3.3, is_error x173, summarize x6.2, users_with_errors x15.4.
+- **One real LLM run** (`run access_log --proposer openai --max-attempts 4 --plateau 0
+  --kani-timeout 120`, 1035 s, log `runs/20261112-032458-access_log-s73c.jsonl`, not
+  committed). **4/4 attempts accepted**, 0 counterexamples. Final vs reference: parse_line
+  x5.7, normalize_path x5.2, status_class x2.4 (proved), is_error x120 (proved), summarize
+  x6.4, users_with_errors x213. The four non-scalar functions are labelled TESTED ONLY. The
+  biggest wins (users_with_errors: an early return when `min_errors > lines.len()`, then one
+  parse per line) are exactly in the tested-only area. As an extra check I re-ran the final
+  code against the reference with **200,000 property-test cases per function: all pass.**
+  That raises confidence, but it is not a proof.
+
 **Bottom line:** today a messy, string-heavy module gets *proof* for its scalar logic and
 *strong property testing* for its string logic, and the UI and summary label each one plainly.
 Proving `Vec<String>` / `split` / `join` code with Kani at useful lengths is not practical on
@@ -66,8 +91,11 @@ guard killed CBMC at the cap shown.
 | 22 | Compositional proof | as #20 | `is_error` equivalence vs a naive copy (candidate still calls its own `status_class` twice) | proved | 52 s | 3.8 GB | A real fast candidate (no `format!`) is far cheaper. |
 | 23 | Through vlab | `vlab verify --sanity` | `normalize_path`, len 3 | OOM | 27 s | 4.5 GB (cap 4 GB) | |
 | 24 | Smallest input | hand-edited harness | `normalize_path`, len ≤ 1, then exactly 1 | OOM | 15 s / 14 s | >4 GB | Only 192K steps / 3,051 VCCs, yet >4 GB in propositional reduction. |
-| 25 | Through vlab | `vlab verify --sanity` | `parse_line`, len 8 | PARSE_LINE_RESULT | | | |
-| 26 | Through vlab | `vlab verify --sanity` | `summarize`, 1 line of len ≤ 8 | SUMMARIZE_RESULT | | | |
+| 25 | Through vlab | `vlab verify --sanity` | `parse_line`, len 8 | timeout | 300 s (+ a wasted kissat retry) | ~2.5 GB | Still in symbolic execution at 300 s (two-way string searcher from `replace`/`ends_with`). Led to the change: no solver fallback when symex never finished. |
+| 26 | Through vlab | `vlab verify --sanity` | `summarize`, 1 line of len ≤ 8 | not measured | – | – | Stopped by hand. It calls `parse_line` (#25) and `normalize_path` (#24), so it cannot be cheaper. |
+| 28 | Corpus: known_good equivalence | `corpus/access_log/known_good/fast.rs` | `equiv_status_class`, `equiv_is_error` (with lemma) | proved | 22.4 s / 11.8 s solve | ≤ 2.1 GB | Other four functions: property tests only (`tested_only`). |
+| 29 | Corpus: Kani-only bug | `known_bad/status_class_1000.rs` (wrong only at status 1000) | `equiv_status_class` | **counterexample** | 22.7 s | 1.9 GB | Kani: `status = 1000`, expected `"1xx"`, got `":xx"`. All 10,000 property tests passed this candidate. |
+| 30 | Corpus: test-caught bug | `known_bad/empty_segment.rs` | proptest | caught | 1.0 s | – | `normalize_path("/api/6items/12/price")` differs. |
 | 27 | Memory-kill guard | `scripts/kani-guard.py`, `proc.rs` RSS cap | several | works | – | – | Killed CBMC at the cap every time (2 GB, 4 GB, 6 GB tests). No stray processes after any run; SIGTERM to vlab mid-proof leaves no `cbmc`. Polling every 1 s (RSS grew ~0.5 GB/s). |
 
 ## 3. Pipeline changes
@@ -122,7 +150,10 @@ guard killed CBMC at the cap shown.
   stops the run.
 - Attempts skip Kani for tested-only functions (verdict `skipped`, shown as "NOT PROVED:
   property-tested only"). The accept reason lists which functions were proved and which were
-  only tested. `RunSummaryFn.evidence` is `proved | tested_only | unchanged`.
+  only tested. `RunSummaryFn.evidence` is `proved | tested_only | unchanged`; the CLI's final
+  table and the web run summary print "TESTED ONLY (no proof)" / "tested only" for those rows.
+- vlab no longer retries other SAT solvers when a timeout happened before symbolic execution
+  finished (the solver never ran), nor after a memory kill.
 
 **Corpus**: `corpus/access_log/` (reference with annotations and model; `known_good/fast.rs`;
 `known_bad/status_class_1000.rs`, `known_bad/empty_segment.rs`; `meta.toml` with

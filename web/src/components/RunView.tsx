@@ -213,7 +213,7 @@ function Summary({ run }: { run: RunState }) {
                   <td className={cx("px-3 py-2.5 text-right font-mono font-semibold", f.changed !== false && (f.speedup ?? 1) > 1.001 ? "text-proof" : "text-ink-3")}>
                     {f.changed === false ? "unchanged" : f.speedup ? `×${f.speedup.toFixed(2)}` : "–"}
                   </td>
-                  <td className="px-3 py-2.5 text-right font-mono text-ink-2">{f.proofMs ? fmtMs(f.proofMs) : "–"}</td>
+                  <td className="px-3 py-2.5 text-right font-mono text-ink-2">{f.evidence === "tested_only" ? <span className="text-warn">tested only</span> : f.proofMs ? fmtMs(f.proofMs) : "–"}</td>
                   <td className="px-5 py-2.5 text-right">{f.changed === false ? <Badge tone="muted">reference kept</Badge> : <Badge tone="proof">proved</Badge>}</td>
                 </tr>
               ))}

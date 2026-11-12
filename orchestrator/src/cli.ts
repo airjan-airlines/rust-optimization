@@ -94,7 +94,7 @@ function short(e: Event): string | null {
       return `${a}  ${e.ok ? "✓" : "✗"} ${e.stage}${e.fn ? `[${e.fn}]` : ""} ${e.ms}ms${extra}`;
     }
     case "decision": return `${a}→ ${e.action.toUpperCase()}: ${e.reason}${e.edgeCaseGap ? `\n   note: ${e.edgeCaseGap}` : ""}`;
-    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}${f.changed === false ? " (unchanged)" : ""}  proof ${f.proofMs}ms`).join("\n")}`;
+    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}${f.changed === false ? " (unchanged)" : ""}  ${f.evidence === "tested_only" ? "TESTED ONLY (no proof)" : `proof ${f.proofMs}ms`}`).join("\n")}`;
     default: return null;
   }
 }
