@@ -1,7 +1,9 @@
 // Event model (SPEC section 7), shared by the orchestrator and the web UI.
 // The UI is a pure function of this append-only stream; runs/<runId>.jsonl stores it.
 
-export type Stage = "llm" | "guard" | "compile" | "proptest" | "bench" | "kani";
+export type Stage = "llm" | "guard" | "compile" | "proptest" | "bench" | "kani" | "verus" | "lift";
+
+export type Prover = "verus" | "kani";
 
 export type ParamKind =
   | { k: "value"; ty: unknown }
@@ -77,6 +79,27 @@ export type KaniDetail = {
   counterexample?: Counterexample;
 };
 
+/** One Verus run over a module of the core crate (`vref` at setup, `candidate` per attempt). */
+export type VerusDetail = {
+  kind: "verus";
+  module: string;
+  /** "proved": every function in the module verified; "failed": proof errors; "error": the module
+   *  did not type-check for Verus (unsupported construct, syntax); "timeout": wall clock or memory. */
+  verdict: "proved" | "failed" | "error" | "timeout";
+  verified: number;
+  errors: number;
+  failedFns: string[];
+  messages: { text: string; line: number | null; fn: string | null }[];
+  wallMs: number;
+  smtMs?: number | null;
+  peakRssMb?: number;
+  outOfMemory?: boolean;
+  rlimit?: number;
+  raw?: string;
+  /** Proof-repair round within the attempt (0 = the first proposal). */
+  round?: number;
+};
+
 export type BenchFn = {
   fn: string;
   refNs: number;
@@ -108,7 +131,7 @@ export type ProptestDetail = {
 };
 export type LlmDetail = { kind: "llm"; error?: string; model?: string; usage?: Record<string, number> };
 
-export type StageDetail = KaniDetail | BenchDetail | GuardDetail | CompileDetail | ProptestDetail | LlmDetail;
+export type StageDetail = KaniDetail | VerusDetail | BenchDetail | GuardDetail | CompileDetail | ProptestDetail | LlmDetail;
 
 export type RunOptions = {
   maxAttempts: number;
@@ -125,6 +148,15 @@ export type RunOptions = {
   temperature?: number;
   /** Prompt style: "default" (careful) or "bold" (asks for big, risky wins; the verifier catches mistakes). */
   style?: "default" | "bold";
+  /** Proof engine. Default "verus" (unbounded proofs against the lifted reference's specs). */
+  prover?: Prover;
+  /** Verus: LLM rounds per attempt to repair a proof after the code passed tests and benchmark. */
+  proofRepairs?: number;
+  /** Verus: LLM rounds to lift the reference (add specs and proofs) when no lifted reference exists. */
+  liftAttempts?: number;
+  /** Verus: Z3 resource limit per function. */
+  verusRlimit?: number;
+  verusTimeoutSec?: number;
 };
 
 export type RunSummaryFn = {
@@ -148,7 +180,10 @@ export type RunSummary = {
   perFn: RunSummaryFn[];
   bestCode?: string;
   durationMs: number;
-};
+  /** Model calls made in the whole run (proposals, proof repairs, lifting). */
+  llmCalls?: number;
+  prover?: Prover;
+}; 
 
 export type Decision = "accept" | "retry" | "reject_slower" | "give_up";
 
@@ -157,10 +192,10 @@ export type Event = (
   | { t: "contract_result"; ok: boolean; entries: EntrySpec[]; violations: Violation[] }
   | { t: "workspace_result"; ok: boolean; error?: string }
   | { t: "setup_started"; fns: string[] }
-  | { t: "setup_result"; ok: boolean; refSanity: (KaniDetail & { fn: string })[] }
+  | { t: "setup_result"; ok: boolean; refSanity: (KaniDetail & { fn: string })[]; verus?: { proved: string[]; testedOnly: string[]; lifted: "corpus" | "llm" | "none"; liftRounds: number; detail?: VerusDetail } }
   | { t: "attempt_started"; attempt: number }
   | { t: "llm_thinking_delta"; attempt: number; text: string }
-  | { t: "llm_proposal"; attempt: number; proposal: Proposal; diff: string; diffVsPrev: string; prevCode: string }
+  | { t: "llm_proposal"; attempt: number; proposal: Proposal; diff: string; diffVsPrev: string; prevCode: string; round?: number }
   | { t: "stage_started"; attempt: number; stage: Stage; fn?: string }
   | { t: "stage_log"; attempt: number; stage: Stage; fn?: string; line: string }
   | { t: "stage_result"; attempt: number; stage: Stage; fn?: string; ok: boolean; ms: number; detail: StageDetail }
@@ -168,7 +203,7 @@ export type Event = (
   | { t: "run_finished"; summary: RunSummary }
 ) & { ts?: number };
 
-export type Versions = { kani: string; cbmc: string; model: string; proposer: string };
+export type Versions = { kani: string; cbmc: string; model: string; proposer: string; verus?: string };
 
 /** Context handed to a proposer each turn (SPEC 6.2). */
 export type AttemptRecord = {

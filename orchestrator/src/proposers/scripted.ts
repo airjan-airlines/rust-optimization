@@ -30,7 +30,8 @@ export class ScriptedProposer implements Proposer {
   }
 
   /** known_bad files first (to exercise feedback), then known_good. */
-  static forCorpusCase(caseDir: string): ScriptedProposer {
+  static forCorpusCase(caseDir: string, prover: string = "kani"): ScriptedProposer {
+    if (prover === "verus") caseDir = path.join(caseDir, "verus");
     const ls = (d: string) =>
       fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith(".rs")).sort().map((f) => path.join(d, f)) : [];
     return new ScriptedProposer([...ls(path.join(caseDir, "known_bad")), ...ls(path.join(caseDir, "known_good"))]);

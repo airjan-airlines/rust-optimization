@@ -5,7 +5,8 @@ edition = "2021"
 description = "Contract checker, harness generator and stage runner for the verified optimizer"
 
 [dependencies]
-syn = { version = "2", features = ["full", "visit", "extra-traits", "printing", "parsing"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits", "printing", "parsing"] }
+verus_syn = { version = "=0.0.0-2026-12-06-0432", features = ["full", "visit", "visit-mut", "extra-traits", "printing", "parsing"] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 prettyplease = "0.2"

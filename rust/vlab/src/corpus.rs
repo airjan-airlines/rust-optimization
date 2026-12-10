@@ -155,3 +155,119 @@ pub fn run(corpus: &Path, work: &Path, filter: Option<&str>, bench: bool, timeou
     }
     Ok(json!({ "ok": all_ok, "rows": rows }))
 }
+
+// ---------------------------------------------------------------- Verus mode
+
+fn verus_pipeline(ws: &Path, an: &crate::model::Analysis, src: &str, bench: bool, timeout: Duration) -> (String, Value) {
+    let info = an.verus.clone().unwrap_or_default();
+    let g = crate::verus::guard(src, an, &info);
+    let Some(m) = g.module else { return ("guard".into(), json!(g.violations)) };
+    fs::write(ws.join("core/src/candidate.rs"), m).unwrap();
+    let b = stages::build(ws, Duration::from_secs(600));
+    if b["ok"] != true {
+        return ("compile".into(), b["errors"].clone());
+    }
+    let t = stages::proptest(ws, 10_000, None, Duration::from_secs(300));
+    if t["ok"] != true {
+        let cex = t["perFn"].as_array().and_then(|a| a.iter().find(|x| x["ok"] != true).cloned()).unwrap_or(t.clone());
+        return ("proptest".into(), cex);
+    }
+    if bench {
+        let r = stages::bench(ws, 1024, 30, &stages::BenchRules { min_gain_pct: 0.0, max_regress_pct: 1000.0 }, Duration::from_secs(300));
+        eprintln!("    bench: {}", r["reason"]);
+    }
+    let d = crate::verus::verify(ws, "candidate", &crate::verus::VerifyOpts { timeout, rlimit: 30.0, threads: 2 });
+    let verdict = d["verdict"].as_str().unwrap_or("error").to_string();
+    if verdict != "proved" {
+        return (format!("verus:{verdict}"), json!({ "failedFns": d["failedFns"], "wallMs": d["wallMs"], "messages": d["messages"] }));
+    }
+    ("proved".into(), json!({ "verified": d["verified"], "wallMs": d["wallMs"] }))
+}
+
+/// Verus corpus: for every case with `verus/vref.rs`: the lifted reference installs and verifies;
+/// every `verus/known_good` is proved; every `verus/known_bad` fails at tests or at Verus (not at
+/// guard/compile); every `verus/bad_vref` (cheating lifted references) is rejected.
+pub fn run_verus(corpus: &Path, work: &Path, filter: Option<&str>, bench: bool, timeout: Duration) -> Result<Value, String> {
+    let mut rows = vec![];
+    let mut all_ok = true;
+    let mut cases: Vec<_> = fs::read_dir(corpus).map_err(|e| e.to_string())?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_dir()).collect();
+    cases.sort();
+    let mut row = |case: &str, file: &str, expect: &str, got: &str, ok: bool, ms: u128, detail: Value| {
+        eprintln!("{:<5} {:<14} {:<34} expect {:<10} got {:<22} {:>7} ms", if ok { "PASS" } else { "FAIL" }, case, file, expect, got, ms);
+        rows.push(json!({ "case": case, "file": file, "expect": expect, "got": got, "ok": ok, "ms": ms as u64, "detail": detail }));
+    };
+    let vopts = crate::verus::VerifyOpts { timeout, rlimit: 30.0, threads: 2 };
+    for dir in &cases {
+        let case = dir.file_name().unwrap().to_string_lossy().to_string();
+        if filter.map_or(false, |f| !case.contains(f)) {
+            continue;
+        }
+        if case == "_invalid" {
+            for p in rs_files(dir) {
+                let t0 = Instant::now();
+                let r = contract::check_paste(&fs::read_to_string(&p).unwrap());
+                let ok = !r.violations.is_empty();
+                all_ok &= ok;
+                let rules: Vec<String> = r.violations.iter().map(|v| v.rule.clone()).collect();
+                row(&case, &p.file_name().unwrap().to_string_lossy(), "rejected", &rules.join(","), ok, t0.elapsed().as_millis(), json!(r.violations));
+            }
+            continue;
+        }
+        let vref_path = dir.join("verus/vref.rs");
+        if !vref_path.exists() {
+            continue;
+        }
+        let t0 = Instant::now();
+        let src = fs::read_to_string(dir.join("reference.rs")).map_err(|e| format!("{case}: {e}"))?;
+        let r = contract::check_paste(&src);
+        let Some(mut an) = r.analysis else {
+            all_ok = false;
+            row(&case, "reference.rs", "valid", "contract-rejected", false, t0.elapsed().as_millis(), json!(r.violations));
+            continue;
+        };
+        let ws = work.join(format!("verus_{case}"));
+        let _ = fs::remove_dir_all(&ws);
+        gen::write_workspace_verus(&ws, &src, &mut an).map_err(|e| e.to_string())?;
+        // cheating lifted references first (each must be rejected), then the real one
+        for p in rs_files(&dir.join("verus/bad_vref")) {
+            let t0 = Instant::now();
+            let vr = crate::verus::install_vref(&ws, &fs::read_to_string(&p).unwrap(), &an);
+            let (got, detail) = if !vr.violations.is_empty() {
+                (format!("rejected:{}", vr.violations[0].rule), json!(vr.violations))
+            } else {
+                let d = crate::verus::verify(&ws, "vref", &vopts);
+                (format!("verus:{}", d["verdict"].as_str().unwrap_or("")), json!({ "failedFns": d["failedFns"] }))
+            };
+            let ok = got != "verus:proved";
+            all_ok &= ok;
+            row(&case, &format!("bad_vref/{}", p.file_name().unwrap().to_string_lossy()), "rejected", &got, ok, t0.elapsed().as_millis(), detail);
+        }
+        let t0 = Instant::now();
+        let vr = crate::verus::install_vref(&ws, &fs::read_to_string(&vref_path).unwrap(), &an);
+        let Some(info) = vr.info else {
+            all_ok = false;
+            row(&case, "verus/vref.rs", "proved", "rejected", false, t0.elapsed().as_millis(), json!(vr.violations));
+            continue;
+        };
+        an.verus = Some(info.clone());
+        gen::save_analysis(&ws, &an)?;
+        let d = crate::verus::verify(&ws, "vref", &vopts);
+        let ok = d["verdict"] == "proved";
+        all_ok &= ok;
+        row(&case, "verus/vref.rs", "proved", &format!("{} ({} proved, {} tested)", d["verdict"].as_str().unwrap_or(""), info.proved.len(), info.tested_only.len()), ok, t0.elapsed().as_millis(), json!({ "proved": info.proved, "testedOnly": info.tested_only, "wallMs": d["wallMs"] }));
+        if !ok {
+            continue;
+        }
+        for (sub, expect_good) in [("known_good", true), ("known_bad", false)] {
+            for p in rs_files(&dir.join("verus").join(sub)) {
+                let t0 = Instant::now();
+                let src = fs::read_to_string(&p).unwrap();
+                let (got, detail) = verus_pipeline(&ws, &an, &src, bench && expect_good, timeout);
+                let ok = if expect_good { got == "proved" } else { got == "proptest" || got == "verus:failed" };
+                all_ok &= ok;
+                row(&case, &format!("verus/{sub}/{}", p.file_name().unwrap().to_string_lossy()), if expect_good { "proved" } else { "fail" }, &got, ok, t0.elapsed().as_millis(), detail);
+            }
+        }
+    }
+    Ok(json!({ "ok": all_ok, "rows": rows, "prover": "verus" }))
+}

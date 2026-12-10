@@ -55,6 +55,38 @@ pub fn write_workspace(out: &Path, paste: &str, an: &Analysis) -> std::io::Resul
     Ok(names)
 }
 
+/// Verus mode: the same workspace with a vstd-based core crate. `vref.rs` starts as the plain
+/// original (every entry tested only) until a lifted reference is installed (`vlab vref`).
+pub fn write_workspace_verus(out: &Path, paste: &str, an: &mut Analysis) -> std::io::Result<Vec<String>> {
+    an.prover = "verus".into();
+    let tested: Vec<String> = an.entries.iter().map(|e| e.name.clone()).collect();
+    an.verus = Some(crate::verus::VerusInfo { tested_only: tested, allow_unsafe: an.reference_rs.contains("unsafe"), ..Default::default() });
+    let mut names = write_workspace(out, paste, an)?;
+    for p in ["core/kani/harnesses.rs", "core/kani/models.rs", "runner/src/bin/vlab_models.rs"] {
+        let _ = fs::remove_file(out.join(p));
+    }
+    let _ = fs::remove_dir(out.join("core/kani"));
+    names.retain(|n| !n.starts_with("core/kani") && n != "runner/src/bin/vlab_models.rs");
+    let files: Vec<(&str, String)> = vec![
+        ("core/Cargo.toml", crate::verus::core_cargo()),
+        ("core/src/lib.rs", crate::verus::CORE_LIB.to_string()),
+        ("core/src/types.rs", crate::verus::types_rs(an)),
+        ("core/src/vref.rs", an.reference_rs.clone()),
+        ("vlab.json", serde_json::to_string_pretty(an).unwrap()),
+    ];
+    for (rel, body) in files {
+        write(&out.join(rel), &body)?;
+        if !names.iter().any(|n| n == rel) {
+            names.push(rel.to_string());
+        }
+    }
+    Ok(names)
+}
+
+pub fn save_analysis(ws: &Path, an: &Analysis) -> Result<(), String> {
+    fs::write(ws.join("vlab.json"), serde_json::to_string_pretty(an).unwrap()).map_err(|e| e.to_string())
+}
+
 pub fn load_analysis(ws: &Path) -> Result<Analysis, String> {
     let s = fs::read_to_string(ws.join("vlab.json")).map_err(|e| format!("{}: {e}", ws.join("vlab.json").display()))?;
     serde_json::from_str(&s).map_err(|e| e.to_string())

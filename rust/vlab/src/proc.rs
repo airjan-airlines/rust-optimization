@@ -39,8 +39,14 @@ pub fn target_dir(ws: &Path) -> std::path::PathBuf {
 }
 
 pub fn run(cmd: &str, args: &[&str], cwd: &Path, timeout: Duration, tee: bool) -> Output {
+    run_env(cmd, args, cwd, timeout, tee, &[])
+}
+
+/// `run` with extra environment variables.
+pub fn run_env(cmd: &str, args: &[&str], cwd: &Path, timeout: Duration, tee: bool, env: &[(&str, &str)]) -> Output {
     let t0 = Instant::now();
     let mut c = Command::new(cmd);
+    c.envs(env.iter().copied());
     c.args(args)
         .current_dir(cwd)
         .env("CARGO_TARGET_DIR", target_dir(cwd))

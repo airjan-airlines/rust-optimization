@@ -1339,5 +1339,5 @@ pub fn check_paste(src: &str) -> CheckResult {
         .iter()
         .filter_map(|i| item_name(i).filter(|n| frozen.contains(n)).map(|n| Frozen { name: n, tokens: normalize_item(i) }))
         .collect();
-    CheckResult { violations: vec![], analysis: Some(Analysis { entries, frozen: frozen_list, types_rs, reference_rs }) }
+    CheckResult { violations: vec![], analysis: Some(Analysis { entries, frozen: frozen_list, types_rs, reference_rs, prover: "kani".into(), verus: None }) }
 }

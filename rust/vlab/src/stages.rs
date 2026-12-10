@@ -77,8 +77,14 @@ pub fn bench(ws: &Path, inputs: usize, rounds: usize, rules: &BenchRules, timeou
     // Only functions whose reachable code changed vs best can win or regress.
     let changed: Option<std::collections::BTreeMap<String, bool>> = (|| {
         let an = crate::gen::load_analysis(ws).ok()?;
-        let best = std::fs::read_to_string(ws.join("core/src/best.rs")).ok()?;
-        let cand = std::fs::read_to_string(ws.join("core/src/candidate.rs")).ok()?;
+        let (best, cand) = if an.prover == "verus" {
+            // Proof annotations are not code: compare what rustc actually compiles.
+            let mut v = crate::verus::erased_sources(ws, &["best", "candidate"])?;
+            let c = v.pop()?;
+            (v.pop()?, c)
+        } else {
+            (std::fs::read_to_string(ws.join("core/src/best.rs")).ok()?, std::fs::read_to_string(ws.join("core/src/candidate.rs")).ok()?)
+        };
         let fb = crate::fingerprint::fingerprints(&best, &an.entries)?;
         let fc = crate::fingerprint::fingerprints(&cand, &an.entries)?;
         Some(fb.iter().map(|(k, v)| (k.clone(), fc.get(k) != Some(v))).collect())

@@ -8,6 +8,7 @@ mod guard;
 mod model;
 mod proc;
 mod stages;
+mod verus;
 
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
@@ -26,7 +27,23 @@ enum Cmd {
     /// Check a paste against the input contract.
     Check { #[arg(long)] paste: PathBuf },
     /// Generate a workspace from a paste.
-    Gen { #[arg(long)] paste: PathBuf, #[arg(long)] out: PathBuf },
+    Gen {
+        #[arg(long)] paste: PathBuf,
+        #[arg(long)] out: PathBuf,
+        /// verus (default) or kani.
+        #[arg(long, default_value = "verus")] prover: String,
+    },
+    /// Verus mode: check and install a lifted reference (original code + specs + proofs).
+    Vref { #[arg(long)] ws: PathBuf, #[arg(long)] file: PathBuf },
+    /// Verus mode: verify one module of the core crate (`vref` or `candidate`).
+    Verus {
+        #[arg(long)] ws: PathBuf,
+        #[arg(long, default_value = "candidate")] module: String,
+        #[arg(long, default_value_t = 300)] timeout: u64,
+        /// Z3 resource limit per function (Verus units; 10 is Verus' default).
+        #[arg(long, default_value_t = 30.0)] rlimit: f64,
+        #[arg(long, default_value_t = 2)] threads: u32,
+    },
     /// Apply guardrails to a candidate; on success install it as candidate.rs.
     Guard { #[arg(long)] ws: PathBuf, #[arg(long)] candidate: PathBuf },
     /// Compile the candidate.
@@ -65,6 +82,8 @@ enum Cmd {
         #[arg(long)] filter: Option<String>,
         #[arg(long)] bench: bool,
         #[arg(long, default_value_t = 600)] timeout: u64,
+        /// verus (default) or kani.
+        #[arg(long, default_value = "verus")] prover: String,
     },
 }
 
@@ -84,20 +103,44 @@ fn main() {
                     "violations": r.violations,
                 })
             }
-            Cmd::Gen { paste, out } => {
+            Cmd::Gen { paste, out, prover } => {
                 let src = read(&paste)?;
                 let r = contract::check_paste(&src);
                 match r.analysis {
                     None => json!({ "ok": false, "entries": [], "violations": r.violations }),
-                    Some(an) => {
-                        let files = gen::write_workspace(&out, &src, &an).map_err(|e| e.to_string())?;
-                        json!({ "ok": true, "ws": out, "entries": an.entries, "violations": [], "files": files })
+                    Some(mut an) => {
+                        let files = if prover == "kani" {
+                            gen::write_workspace(&out, &src, &an)
+                        } else {
+                            gen::write_workspace_verus(&out, &src, &mut an)
+                        }
+                        .map_err(|e| e.to_string())?;
+                        json!({ "ok": true, "ws": out, "prover": an.prover, "entries": an.entries, "violations": [], "files": files, "verus": an.verus })
                     }
                 }
             }
+            Cmd::Vref { ws, file } => {
+                let mut an = gen::load_analysis(&ws)?;
+                let r = verus::install_vref(&ws, &read(&file)?, &an);
+                if let Some(info) = r.info {
+                    an.verus = Some(info);
+                    gen::save_analysis(&ws, &an)?;
+                }
+                json!({ "ok": r.violations.is_empty(), "violations": r.violations, "verus": an.verus })
+            }
+            Cmd::Verus { ws, module, timeout, rlimit, threads } => {
+                verus::verify(&ws, &module, &verus::VerifyOpts { timeout: Duration::from_secs(timeout), rlimit, threads })
+            }
             Cmd::Guard { ws, candidate } => {
                 let an = gen::load_analysis(&ws)?;
-                let r = guard::guard(&read(&candidate)?, &an);
+                let src = read(&candidate)?;
+                let r = match (&an.prover[..], &an.verus) {
+                    ("verus", Some(info)) => {
+                        let g = verus::guard(&src, &an, info);
+                        guard::GuardResult { violations: g.violations, module: g.module }
+                    }
+                    _ => guard::guard(&src, &an),
+                };
                 if let Some(m) = &r.module {
                     std::fs::write(ws.join("core/src/candidate.rs"), m).map_err(|e| e.to_string())?;
                 }
@@ -122,7 +165,13 @@ fn main() {
                 std::fs::copy(ws.join("core/src/candidate.rs"), ws.join("core/src/best.rs")).map_err(|e| e.to_string())?;
                 json!({ "ok": true })
             }
-            Cmd::CorpusTest { corpus, work, filter, bench, timeout } => corpus::run(&corpus, &work, filter.as_deref(), bench, Duration::from_secs(timeout))?,
+            Cmd::CorpusTest { corpus, work, filter, bench, timeout, prover } => {
+                if prover == "kani" {
+                    corpus::run(&corpus, &work, filter.as_deref(), bench, Duration::from_secs(timeout))?
+                } else {
+                    corpus::run_verus(&corpus, &work, filter.as_deref(), bench, Duration::from_secs(timeout.min(300)))?
+                }
+            }
         })
     })();
     match result {

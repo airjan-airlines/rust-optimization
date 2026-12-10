@@ -1,0 +1,1191 @@
+# vstd index (version 0.0.0-2026-12-06): public lemmas and spec functions
+
+Signatures only (bodies omitted). Module path = file path, e.g. `vstd::arithmetic::div_mod::lemma_fundamental_div_mod`.
+
+
+## vstd::arithmetic::div_mod
+
+- `pub open spec fn rust_div(a: int, b: int) -> int recommends b != 0,`
+- `pub open spec fn rust_rem(a: int, b: int) -> int recommends b != 0,`
+- `pub broadcast proof fn lemma_div_is_div_recursive(x: int, d: int) requires 0 < d, ensures div_recursive(x, d) == #[trigger] (x / d),`
+- `pub proof fn lemma_div_by_self(d: int) requires d != 0, ensures d / d == 1,`
+- `pub proof fn lemma_div_of0(d: int) requires d != 0, ensures 0 as int / d == 0,`
+- `pub proof fn lemma_div_basics(x: int) ensures x != 0 as int ==> 0 as int / x == 0, x / 1 == x, x != 0 ==> x / x == 1,`
+- `pub broadcast proof fn lemma_div_basics_1(x: int) ensures x != 0 as int ==> #[trigger] (0int / x) == 0,`
+- `pub broadcast proof fn lemma_div_basics_2(x: int) ensures #[trigger] (x / 1) == x,`
+- `pub broadcast proof fn lemma_div_basics_3(x: int) ensures x != 0 ==> #[trigger] (x / x) == 1,`
+- `pub broadcast proof fn lemma_div_basics_4(x: int, y: int) ensures x >= 0 && y > 0 ==> #[trigger] (x / y) >= 0,`
+- `pub broadcast proof fn lemma_div_basics_5(x: int, y: int) ensures x >= 0 && y > 0 ==> #[trigger] (x / y) <= x,`
+- `pub broadcast group group_div_basics`
+- `pub broadcast proof fn lemma_small_div_converse(x: int, d: int) ensures 0 <= x && 0 < d && #[trigger] (x / d) == 0 ==> x < d,`
+- `pub proof fn lemma_div_non_zero(x: int, d: int) requires x >= d > 0, ensures #[trigger] (x / d) > 0,`
+- `pub broadcast proof fn lemma_div_is_ordered_by_denominator(x: int, y: int, z: int) requires 0 <= x, 1 <= y <= z, ensures #[trigger] (x / y) >= #[trigger] (x / z), decreases x,`
+- `pub broadcast proof fn lemma_div_is_strictly_smaller(x: int, d: int) requires 0 < x, 1 < d, ensures #[trigger] (x / d) < x, decreases x,`
+- `pub broadcast proof fn lemma_dividing_sums(a: int, b: int, d: int, r: int) requires 0 < d, r == a % d + b % d - (a + b) % d, ensures #![trigger (d * ((a + b) / d) - r), (d * (a / d) + d * (b / d))] d * ((a + b) / d) - r == d * (a / d) + d * (b / d),`
+- `pub broadcast proof fn lemma_div_pos_is_pos(x: int, d: int) requires 0 <= x, 0 < d, ensures 0 <= #[trigger] (x / d),`
+- `pub broadcast proof fn lemma_div_plus_one(x: int, d: int) requires 0 < d, ensures #![trigger (1 + x / d), ((d + x) / d)] 1 + x / d == (d + x) / d,`
+- `pub broadcast proof fn lemma_div_minus_one(x: int, d: int) requires 0 < d, ensures #![trigger (-1 + x / d), ((-d + x) / d)] -1 + x / d == (-d + x) / d,`
+- `pub proof fn lemma_basic_div_specific_divisor(d: int) requires 0 < d, ensures forall|x: int| 0 <= x < d ==> #[trigger] (x / d) == 0,`
+- `pub broadcast proof fn lemma_basic_div(x: int, d: int) requires 0 <= x < d, ensures #[trigger] (x / d) == 0,`
+- `pub broadcast proof fn lemma_div_is_ordered(x: int, y: int, z: int) requires x <= y, 0 < z, ensures #[trigger] (x / z) <= #[trigger] (y / z),`
+- `pub broadcast proof fn lemma_div_decreases(x: int, d: int) requires 0 < x, 1 < d, ensures #[trigger] (x / d) < x,`
+- `pub broadcast proof fn lemma_div_nonincreasing(x: int, d: int) requires 0 <= x, 0 < d, ensures #[trigger] (x / d) <= x,`
+- `pub proof fn lemma_small_mod(x: nat, m: nat) requires x < m, 0 < m, ensures x % m == x,`
+- `pub broadcast proof fn lemma_breakdown(x: int, y: int, z: int) requires 0 <= x, 0 < y, 0 < z, ensures #![trigger y * z, x % (y * z), y * ((x / y) % z) + x % y] 0 < y * z, (x % (y * z)) == y * ((x / y) % z) + x % y,`
+- `pub broadcast proof fn lemma_remainder_upper(x: int, d: int) requires 0 <= x, 0 < d, ensures #![trigger (x - d), (x / d * d)] x - d < x / d * d,`
+- `pub broadcast proof fn lemma_remainder_lower(x: int, d: int) requires 0 <= x, 0 < d, ensures x >= #[trigger] (x / d * d),`
+- `pub broadcast proof fn lemma_remainder(x: int, d: int) requires 0 <= x, 0 < d, ensures 0 <= #[trigger] (x - (x / d * d)) < d,`
+- `pub broadcast proof fn lemma_fundamental_div_mod(x: int, d: int) requires d != 0, ensures x == #[trigger] (d * (x / d) + (x % d)),`
+- `pub broadcast proof fn lemma_div_denominator(x: int, c: int, d: int) requires 0 <= x, 0 < c, 0 < d, ensures c * d != 0, #[trigger] ((x / c) / d) == x / (c * d),`
+- `pub broadcast proof fn lemma_mul_hoist_inequality(x: int, y: int, z: int) requires 0 <= x, 0 < z, ensures #![trigger (x * (y / z)), ((x * y) / z)] x * (y / z) <= (x * y) / z,`
+- `pub broadcast proof fn lemma_indistinguishable_quotients(a: int, b: int, d: int) requires 0 < d, 0 <= a - a % d <= b < a + d - a % d, ensures #![trigger (a / d), (b / d)] a / d == b / d,`
+- `pub proof fn lemma_truncate_middle(x: int, b: int, c: int) requires 0 <= x, 0 < b, 0 < c, ensures #![trigger (b * (x % c))] 0 < b * c, (b * x) % (b * c) == b * (x % c),`
+- `pub broadcast proof fn lemma_div_multiples_vanish_quotient(x: int, a: int, d: int) requires 0 < x, 0 <= a, 0 < d, ensures #![trigger a / d, x * a, x * d] 0 < x * d, a / d == (x * a) / (x * d),`
+- `pub broadcast proof fn lemma_round_down(a: int, r: int, d: int) requires 0 < d, a % d == 0, 0 <= r < d, ensures #![trigger (d * ((a + r) / d))] a == d * ((a + r) / d),`
+- `pub broadcast proof fn lemma_div_multiples_vanish_fancy(x: int, b: int, d: int) requires 0 < d, 0 <= b < d, ensures #![trigger (d * x + b) / d] (d * x + b) / d == x,`
+- `pub broadcast proof fn lemma_div_multiples_vanish(x: int, d: int) requires 0 < d, ensures #![trigger (d * x) / d] (d * x) / d == x,`
+- `pub broadcast proof fn lemma_div_by_multiple(b: int, d: int) requires 0 <= b, 0 < d, ensures #![trigger ((b * d) / d)] (b * d) / d == b,`
+- `pub broadcast proof fn lemma_div_by_multiple_is_strongly_ordered(x: int, y: int, m: int, z: int) requires x < y, y == m * z, 0 < z, ensures #![trigger x / z, m * z, y / z] x / z < y / z,`
+- `pub broadcast proof fn lemma_multiply_divide_le(a: int, b: int, c: int) requires 0 < b, a <= b * c, ensures #![trigger a / b, b * c] a / b <= c,`
+- `pub broadcast proof fn lemma_multiply_divide_lt(a: int, b: int, c: int) requires 0 < b, a < b * c, ensures #![trigger a / b, b * c] a / b < c,`
+- `pub broadcast proof fn lemma_hoist_over_denominator(x: int, j: int, d: nat) requires 0 < d, ensures #![trigger x / d as int + j] x / d as int + j == (x + j * d) / d as int,`
+- `pub broadcast proof fn lemma_part_bound1(a: int, b: int, c: int) requires 0 <= a, 0 < b, 0 < c, ensures #![trigger (b * (a / b) % (b * c))] 0 < b * c, (b * (a / b) % (b * c)) <= b * (c - 1),`
+- `pub broadcast proof fn lemma_mod_is_mod_recursive(x: int, m: int) requires m > 0, ensures mod_recursive(x, m) == #[trigger] (x % m), decreases (if x < 0`
+- `pub broadcast proof fn lemma_mod_self_0(m: int) requires m > 0, ensures #[trigger] (m % m) == 0,`
+- `pub broadcast proof fn lemma_mod_twice(x: int, m: int) requires m > 0, ensures #[trigger] ((x % m) % m) == x % m,`
+- `pub broadcast group group_mod_basics`
+- `pub broadcast proof fn lemma_mod_division_less_than_divisor(x: int, m: int) requires m > 0, ensures 0 <= #[trigger] (x % m) < m,`
+- `pub broadcast group group_mod_properties`
+- `pub broadcast proof fn lemma_mod_decreases(x: nat, m: nat) requires 0 < m, ensures #[trigger] (x % m) <= x,`
+- `pub broadcast proof fn lemma_mod_is_zero(x: nat, m: nat) requires x > 0 && m > 0, #[trigger] (x % m) == 0, ensures x >= m,`
+- `pub broadcast proof fn lemma_mod_multiples_basic(x: int, m: int) requires m > 0, ensures #[trigger] ((x * m) % m) == 0,`
+- `pub broadcast proof fn lemma_mod_add_multiples_vanish(b: int, m: int) requires 0 < m, ensures (m + b) % m == #[trigger] (b % m),`
+- `pub broadcast proof fn lemma_mod_sub_multiples_vanish(b: int, m: int) requires 0 < m, ensures (-m + b) % m == #[trigger] (b % m),`
+- `pub broadcast proof fn lemma_mod_multiples_vanish(a: int, b: int, m: int) requires 0 < m, ensures #[trigger] ((m * a + b) % m) == b % m, decreases (if a > 0`
+- `pub broadcast proof fn lemma_mod_subtraction(x: nat, s: nat, d: nat) requires 0 < d, 0 <= s <= x % d, ensures #![trigger ((x - s) % d as int)] x % d - s % d == (x - s) % d as int,`
+- `pub broadcast proof fn lemma_add_mod_noop(x: int, y: int, m: int) requires 0 < m, ensures #![trigger (x + y) % m] ((x % m) + (y % m)) % m == (x + y) % m,`
+- `pub broadcast proof fn lemma_add_mod_noop_right(x: int, y: int, m: int) requires 0 < m, ensures #![trigger (x + y) % m] (x + (y % m)) % m == (x + y) % m,`
+- `pub broadcast proof fn lemma_sub_mod_noop(x: int, y: int, m: int) requires 0 < m, ensures #![trigger (x - y) % m] ((x % m) - (y % m)) % m == (x - y) % m,`
+- `pub broadcast proof fn lemma_sub_mod_noop_right(x: int, y: int, m: int) requires 0 < m, ensures #![trigger ((x - y) % m)] (x - (y % m)) % m == (x - y) % m,`
+- `pub broadcast proof fn lemma_mod_adds(a: int, b: int, d: int) requires 0 < d, ensures #![trigger ((a + b) % d)] a % d + b % d == (a + b) % d + d * ((a % d + b % d) / d), (a % d + b % d) < d ==> a % d + b % d == (a + b) % d,`
+- `pub proof fn lemma_mod_neg_neg(x: int, d: int) requires 0 < d, ensures x % d == (x * (1 - d)) % d,`
+- `pub broadcast proof fn lemma_fundamental_div_mod_converse_mod(x: int, d: int, q: int, r: int) requires d != 0, 0 <= r < d, x == #[trigger] (q * d + r), ensures r == #[trigger] (x % d),`
+- `pub broadcast proof fn lemma_fundamental_div_mod_converse_div(x: int, d: int, q: int, r: int) requires d != 0, 0 <= r < d, x == #[trigger] (q * d + r), ensures q == #[trigger] (x / d),`
+- `pub proof fn lemma_fundamental_div_mod_converse(x: int, d: int, q: int, r: int) requires d != 0, 0 <= r < d, x == q * d + r, ensures r == x % d, q == x / d,`
+- `pub broadcast group group_fundamental_div_mod_converse`
+- `pub broadcast proof fn lemma_mod_pos_bound(x: int, m: int) requires 0 <= x, 0 < m, ensures 0 <= #[trigger] (x % m) < m,`
+- `pub broadcast proof fn lemma_mod_bound(x: int, m: int) requires 0 < m, ensures 0 <= #[trigger] (x % m) < m,`
+- `pub broadcast proof fn lemma_mul_mod_noop_left(x: int, y: int, m: int) requires 0 < m, ensures (x % m) * y % m == #[trigger] (x * y % m),`
+- `pub broadcast proof fn lemma_mul_mod_noop_right(x: int, y: int, m: int) requires 0 < m, ensures x * (y % m) % m == #[trigger] ((x * y) % m),`
+- `pub broadcast proof fn lemma_mul_mod_noop_general(x: int, y: int, m: int) requires 0 < m, ensures ((x % m) * y) % m == (x * y) % m, (x * (y % m)) % m == (x * y) % m, ((x % m) * (y % m)) % m == #[trigger] ((x * y) % m),`
+- `pub broadcast proof fn lemma_mul_mod_equiv_zero(x: int, y: int, m: int) requires m > 0, x % m == 0, ensures #[trigger] ((x * y) % m) == 0,`
+- `pub broadcast proof fn lemma_mul_mod_noop(x: int, y: int, m: int) requires 0 < m, ensures (x % m) * (y % m) % m == #[trigger] ((x * y) % m),`
+- `pub broadcast proof fn lemma_mod_equivalence(x: int, y: int, m: int) requires 0 < m, ensures #![trigger (x - y) % m] x % m == y % m <==> (x - y) % m == 0,`
+- `pub open spec fn is_mod_equivalent(x: int, y: int, m: int) -> bool recommends m > 0,`
+- `pub broadcast proof fn lemma_mod_mul_equivalent(x: int, y: int, z: int, m: int) requires m > 0, is_mod_equivalent(x, y, m), ensures #[trigger] is_mod_equivalent(x * z, y * z, m),`
+- `pub broadcast proof fn lemma_mod_ordering(x: int, k: int, d: int) requires 1 < d, 0 < k, ensures 0 < d * k, x % d <= #[trigger] (x % (d * k)),`
+- `pub broadcast proof fn lemma_mod_mod(x: int, a: int, b: int) requires 0 < a, 0 < b, ensures #![trigger (x % (a * b)) % a, x % a] 0 < a * b, (x % (a * b)) % a == x % a,`
+- `pub broadcast proof fn lemma_part_bound2(x: int, y: int, z: int) requires 0 <= x, 0 < y, 0 < z, ensures y * z > 0, #[trigger] (x % y) % #[trigger] (y * z) < y,`
+- `pub broadcast proof fn lemma_mod_breakdown(x: int, y: int, z: int) requires 0 <= x, 0 < y, 0 < z, ensures #![trigger x % (y * z)] y * z > 0, x % (y * z) == y * ((x / y) % z) + x % y,`
+
+## vstd::arithmetic::mul
+
+- `pub broadcast proof fn lemma_mul_is_mul_recursive(x: int, y: int) ensures #[trigger] (x * y) == mul_recursive(x, y),`
+- `pub proof fn lemma_mul_is_mul_pos(x: int, y: int) requires x >= 0, ensures x * y == mul_pos(x, y),`
+- `pub proof fn lemma_mul_basics(x: int) ensures 0 * x == 0, x * 0 == 0, x * 1 == x, 1 * x == x,`
+- `pub broadcast proof fn lemma_mul_basics_1(x: int) ensures #[trigger] (0 * x) == 0,`
+- `pub broadcast proof fn lemma_mul_basics_2(x: int) ensures #[trigger] (x * 0) == 0,`
+- `pub broadcast proof fn lemma_mul_basics_3(x: int) ensures #[trigger] (x * 1) == x,`
+- `pub broadcast proof fn lemma_mul_basics_4(x: int) ensures #[trigger] (1 * x) == x,`
+- `pub broadcast group group_mul_basics`
+- `pub broadcast proof fn lemma_mul_nonzero(x: int, y: int) ensures #[trigger] (x * y) != 0 <==> x != 0 && y != 0,`
+- `pub broadcast proof fn lemma_mul_by_zero_is_zero(x: int) ensures #![trigger x * 0] #![trigger 0 * x] x * 0 == 0 && 0 * x == 0,`
+- `pub broadcast proof fn lemma_mul_is_associative(x: int, y: int, z: int) ensures #![trigger x * (y * z)] #![trigger (x * y) * z] x * (y * z) == (x * y) * z,`
+- `pub broadcast proof fn lemma_mul_is_commutative(x: int, y: int) ensures #[trigger] (x * y) == y * x,`
+- `pub broadcast proof fn lemma_mul_ordering(x: int, y: int) requires x != 0, y != 0, 0 <= x * y, ensures #[trigger] (x * y) >= x && x * y >= y,`
+- `pub broadcast proof fn lemma_mul_inequality(x: int, y: int, z: int) requires x <= y, z >= 0, ensures #[trigger] (x * z) <= #[trigger] (y * z),`
+- `pub broadcast proof fn lemma_mul_strict_inequality(x: int, y: int, z: int) requires x < y, z > 0, ensures #[trigger] (x * z) < #[trigger] (y * z),`
+- `pub broadcast proof fn lemma_mul_upper_bound(x: int, xbound: int, y: int, ybound: int) requires x <= xbound, y <= ybound, 0 <= x, 0 <= y, ensures #[trigger] (x * y) <= #[trigger] (xbound * ybound),`
+- `pub broadcast proof fn lemma_mul_strict_upper_bound(x: int, xbound: int, y: int, ybound: int) requires x < xbound, y < ybound, 0 < x, 0 < y, ensures #[trigger] (x * y) <= #[trigger] ((xbound - 1) * (ybound - 1)),`
+- `pub broadcast proof fn lemma_mul_left_inequality(x: int, y: int, z: int) requires 0 < x, ensures y <= z ==> #[trigger] (x * y) <= #[trigger] (x * z), y < z ==> x * y < x * z,`
+- `pub broadcast proof fn lemma_mul_equality_converse(m: int, x: int, y: int) requires m != 0, #[trigger] (m * x) == #[trigger] (m * y), ensures x == y,`
+- `pub broadcast proof fn lemma_mul_inequality_converse(x: int, y: int, z: int) requires #[trigger] (x * z) <= #[trigger] (y * z), z > 0, ensures x <= y,`
+- `pub broadcast proof fn lemma_mul_strict_inequality_converse(x: int, y: int, z: int) requires #[trigger] (x * z) < #[trigger] (y * z), z >= 0, ensures x < y,`
+- `pub broadcast proof fn lemma_mul_is_distributive_add(x: int, y: int, z: int) ensures #[trigger] (x * (y + z)) == x * y + x * z,`
+- `pub broadcast proof fn lemma_mul_is_distributive_add_other_way(x: int, y: int, z: int) ensures #[trigger] ((y + z) * x) == y * x + z * x,`
+- `pub broadcast proof fn lemma_mul_is_distributive_sub(x: int, y: int, z: int) ensures #[trigger] (x * (y - z)) == x * y - x * z,`
+- `pub broadcast proof fn lemma_mul_is_distributive_sub_other_way(x: int, y: int, z: int) ensures #[trigger] ((y - z) * x) == y * x - z * x,`
+- `pub broadcast group group_mul_is_distributive`
+- `pub broadcast group group_mul_is_commutative_and_distributive`
+- `pub broadcast proof fn lemma_mul_strictly_positive(x: int, y: int) ensures (0 < x && 0 < y) ==> (0 < #[trigger] (x * y)),`
+- `pub broadcast proof fn lemma_mul_strictly_increases(x: int, y: int) requires 1 < x, 0 < y, ensures y < #[trigger] (x * y),`
+- `pub broadcast proof fn lemma_mul_increases(x: int, y: int) requires 0 < x, 0 < y, ensures y <= #[trigger] (x * y),`
+- `pub broadcast proof fn lemma_mul_nonnegative(x: int, y: int) requires 0 <= x, 0 <= y, ensures 0 <= #[trigger] (x * y),`
+- `pub broadcast proof fn lemma_mul_unary_negation(x: int, y: int) ensures #![trigger (-x) * y] #![trigger x * (-y)] (-x) * y == -(x * y) == x * (-y),`
+- `pub broadcast proof fn lemma_mul_cancels_negatives(x: int, y: int) ensures #[trigger] (x * y) == (-x) * (-y),`
+- `pub broadcast group group_mul_properties`
+
+## vstd::arithmetic::power
+
+- `pub open spec fn pow(b: int, e: nat) -> int decreases e,`
+- `pub broadcast proof fn lemma_pow0(b: int) ensures #[trigger] pow(b, 0) == 1,`
+- `pub broadcast proof fn lemma_pow1(b: int) ensures #[trigger] pow(b, 1) == b,`
+- `pub broadcast proof fn lemma_square_is_pow2(x: int) ensures #[trigger] pow(x, 2) == x * x,`
+- `pub broadcast proof fn lemma_pow_positive(b: int, e: nat) requires b > 0, ensures 0 < #[trigger] pow(b, e),`
+- `pub broadcast proof fn lemma_pow_adds(b: int, e1: nat, e2: nat) ensures #[trigger] pow(b, e1 + e2) == pow(b, e1) * pow(b, e2), decreases e1,`
+- `pub broadcast proof fn lemma_pow_sub_add_cancel(b: int, e1: nat, e2: nat) requires e1 >= e2, ensures #[trigger] pow(b, (e1 - e2) as nat) * pow(b, e2) == pow(b, e1), decreases e1,`
+- `pub broadcast proof fn lemma_pow_subtracts(b: int, e1: nat, e2: nat) requires b > 0, e1 <= e2, ensures pow(b, e1) > 0, #[trigger] pow(b, (e2 - e1) as nat) == pow(b, e2) / pow(b, e1) > 0,`
+- `pub broadcast proof fn lemma_pow_multiplies(a: int, b: nat, c: nat) ensures 0 <= b * c, #[trigger] pow(pow(a, b), c) == pow(a, b * c), decreases c,`
+- `pub broadcast proof fn lemma_pow_distributes(a: int, b: int, e: nat) ensures #[trigger] pow(a * b, e) == pow(a, e) * pow(b, e), decreases e,`
+- `pub broadcast group group_pow_properties`
+- `pub broadcast proof fn lemma_pow_strictly_increases(b: nat, e1: nat, e2: nat) requires 1 < b, e1 < e2, ensures #[trigger] pow(b as int, e1) < #[trigger] pow(b as int, e2),`
+- `pub broadcast proof fn lemma_pow_increases(b: nat, e1: nat, e2: nat) requires b > 0, e1 <= e2, ensures #[trigger] pow(b as int, e1) <= #[trigger] pow(b as int, e2),`
+- `pub broadcast proof fn lemma_pow_strictly_increases_converse(b: nat, e1: nat, e2: nat) requires b > 0, #[trigger] pow(b as int, e1) < #[trigger] pow(b as int, e2), ensures e1 < e2,`
+- `pub broadcast proof fn lemma_pow_increases_converse(b: nat, e1: nat, e2: nat) requires 1 < b, #[trigger] pow(b as int, e1) <= #[trigger] pow(b as int, e2), ensures e1 <= e2,`
+- `pub broadcast proof fn lemma_pull_out_pows(b: nat, x: nat, y: nat, z: nat) requires b > 0, ensures 0 <= x * y, 0 <= y * z, #[trigger] pow(pow(b as int, x * y), z) == pow(pow(b as int, x), y * z),`
+- `pub proof fn lemma_pow_division_inequality(x: nat, b: nat, e1: nat, e2: nat) requires b > 0, e2 <= e1, x < pow(b as int, e1), ensures pow(b as int, e2) > 0, #[trigger] (x as int / pow(b as int, e2)) < #[trigger] pow(b as int, (e1 - e2) as nat),`
+- `pub broadcast proof fn lemma_pow_mod(b: nat, e: nat) requires b > 0, e > 0, ensures #[trigger] pow(b as int, e) % b as int == 0,`
+- `pub broadcast proof fn lemma_pow_mod_noop(b: int, e: nat, m: int) requires m > 0, ensures #[trigger] pow(b % m, e) % m == pow(b, e) % m, decreases e,`
+
+## vstd::arithmetic::power2
+
+- `pub open spec fn pow2(e: nat) -> nat`
+- `pub open spec fn is_pow2(n: int) -> bool decreases n,`
+- `pub open spec fn is_pow2_exists(n: int) -> bool`
+- `pub broadcast proof fn lemma_is_pow2_pos(n: int) requires #[trigger] is_pow2(n), ensures n > 0,`
+- `pub broadcast proof fn lemma_pow2_pos(e: nat) ensures #[trigger] pow2(e) > 0,`
+- `pub broadcast proof fn lemma_pow2(e: nat) ensures #[trigger] pow2(e) == pow(2, e) as int, decreases e,`
+- `pub broadcast proof fn lemma_pow2_unfold(e: nat) requires e > 0, ensures #[trigger] pow2(e) == 2 * pow2((e - 1) as nat),`
+- `pub broadcast proof fn lemma_pow2_adds(e1: nat, e2: nat) ensures #[trigger] pow2(e1 + e2) == pow2(e1) * pow2(e2),`
+- `pub broadcast proof fn lemma_pow2_subtracts(e1: nat, e2: nat) requires e1 <= e2, ensures #[trigger] pow2((e2 - e1) as nat) == pow2(e2) / pow2(e1) > 0,`
+- `pub broadcast proof fn lemma_pow2_strictly_increases(e1: nat, e2: nat) requires e1 < e2, ensures #[trigger] pow2(e1) < #[trigger] pow2(e2),`
+
+## vstd::arithmetic::logarithm
+
+- `pub open spec fn log(base: int, pow: int) -> int recommends base > 1, pow >= 0, decreases pow,`
+- `pub proof fn lemma_log0(base: int, pow: int) requires base > 1, 0 <= pow < base, ensures log(base, pow) == 0,`
+- `pub broadcast proof fn lemma_log_s(base: int, pow: int) requires base > 1, pow >= base, ensures #![trigger log(base, div1(pow, base))] pow / base >= 0, log(base, pow) == 1 + log(base, pow / base),`
+- `pub proof fn lemma_log_nonnegative(base: int, pow: int) requires base > 1, 0 <= pow, ensures log(base, pow) >= 0, decreases pow,`
+- `pub proof fn lemma_log_is_ordered(base: int, pow1: int, pow2: int) requires base > 1, 0 <= pow1 <= pow2, ensures log(base, pow1) <= log(base, pow2), decreases pow1,`
+- `pub proof fn lemma_log_pow(base: int, n: nat) requires base > 1, ensures log(base, pow(base, n)) == n, decreases n,`
+
+## vstd::bits
+
+- `pub proof fn lemma_unsigned_int_max_is_pow2_minus_1() ensures (u8::MAX as nat) == pow2(u8::BITS as nat) - 1, (u16::MAX as nat) == pow2(u16::BITS as nat) - 1, (u32::MAX as nat) == pow2(u32::BITS as nat) - 1, (u64::MAX as nat) == pow2(u64::BITS as nat) - 1, (u128::MAX as nat) == pow2(u128::BITS as nat) - 1,`
+- `pub open spec fn nat_count_ones(n: nat) -> nat decreases n,`
+- `pub proof fn lemma_nat_count_ones_bound(n: nat, k: nat) requires n < pow2(k), ensures nat_count_ones(n) <= k, n == 0 <==> nat_count_ones(n) == 0, decreases n,`
+- `pub proof fn lemma_nat_count_ones_pos(n: nat) requires n >= 1, ensures nat_count_ones(n) >= 1, decreases n,`
+- `pub broadcast proof fn lemma_nat_count_ones_is_pow2(n: nat) ensures #![trigger nat_count_ones(n)] #![trigger is_pow2(n as int)] nat_count_ones(n) == 1 <==> is_pow2(n as int), decreases n,`
+- `pub open spec fn low_bits_mask(n: nat) -> nat`
+- `pub broadcast proof fn lemma_low_bits_mask_unfold(n: nat) requires n > 0, ensures #[trigger] low_bits_mask(n) == 2 * low_bits_mask((n - 1) as nat) + 1,`
+- `pub broadcast proof fn lemma_low_bits_mask_is_odd(n: nat) requires n > 0, ensures #[trigger] (low_bits_mask(n) % 2) == 1,`
+- `pub broadcast proof fn lemma_low_bits_mask_div2(n: nat) requires n > 0, ensures #[trigger] (low_bits_mask(n) / 2) == low_bits_mask((n - 1) as nat),`
+- `pub proof fn lemma_low_bits_mask_values() ensures low_bits_mask(0) == 0x0, low_bits_mask(1) == 0x1, low_bits_mask(2) == 0x3, low_bits_mask(3) == 0x7, low_bits_mask(4) == 0xf, low_bits_mask(5) == 0x1f, low_bits_mask(6) == 0x3f, low_bits_mask(7) == 0x7f, low_bits_mask(8) == 0xff, low_bits_mask(9) == 0x1ff, low_bits_mask(10) == 0x3ff, low_bits_mask(11) == 0x7ff,`
+
+## vstd::std_specs::bits
+
+- `pub closed spec fn u8_trailing_zeros(i: u8) -> u32 decreases i,`
+- `pub closed spec fn u8_leading_zeros(i: u8) -> u32 decreases i,`
+- `pub open spec fn u8_trailing_ones(i: u8) -> u32`
+- `pub open spec fn u8_leading_ones(i: u8) -> u32`
+- `pub assume_specification[ u8::trailing_zeros ](i: u8) -> (r: u32) ensures r == u8_trailing_zeros(i), ;`
+- `pub assume_specification[ u8::trailing_ones ](i: u8) -> (r: u32) ensures r == u8_trailing_ones(i), ;`
+- `pub assume_specification[ u8::leading_zeros ](i: u8) -> (r: u32) ensures r == u8_leading_zeros(i), ;`
+- `pub assume_specification[ u8::leading_ones ](i: u8) -> (r: u32) ensures r == u8_leading_ones(i), ;`
+- `pub uninterp spec fn u8_reverse_bits(i: u8) -> u8;`
+- `pub assume_specification[ u8::reverse_bits ](i: u8) -> (r: u8) ensures r == u8_reverse_bits(i), opens_invariants none no_unwind ;`
+- `pub closed spec fn u16_trailing_zeros(i: u16) -> u32 decreases i,`
+- `pub closed spec fn u16_leading_zeros(i: u16) -> u32 decreases i,`
+- `pub open spec fn u16_trailing_ones(i: u16) -> u32`
+- `pub open spec fn u16_leading_ones(i: u16) -> u32`
+- `pub assume_specification[ u16::trailing_zeros ](i: u16) -> (r: u32) ensures r == u16_trailing_zeros(i), ;`
+- `pub assume_specification[ u16::trailing_ones ](i: u16) -> (r: u32) ensures r == u16_trailing_ones(i), ;`
+- `pub assume_specification[ u16::leading_zeros ](i: u16) -> (r: u32) ensures r == u16_leading_zeros(i), ;`
+- `pub assume_specification[ u16::leading_ones ](i: u16) -> (r: u32) ensures r == u16_leading_ones(i), ;`
+- `pub uninterp spec fn u16_reverse_bits(i: u16) -> u16;`
+- `pub assume_specification[ u16::reverse_bits ](i: u16) -> (r: u16) ensures r == u16_reverse_bits(i), opens_invariants none no_unwind ;`
+- `pub closed spec fn u32_trailing_zeros(i: u32) -> u32 decreases i,`
+- `pub closed spec fn u32_leading_zeros(i: u32) -> u32 decreases i,`
+- `pub open spec fn u32_trailing_ones(i: u32) -> u32`
+- `pub open spec fn u32_leading_ones(i: u32) -> u32`
+- `pub assume_specification[ u32::trailing_zeros ](i: u32) -> (r: u32) ensures r == u32_trailing_zeros(i), ;`
+- `pub assume_specification[ u32::trailing_ones ](i: u32) -> (r: u32) ensures r == u32_trailing_ones(i), ;`
+- `pub assume_specification[ u32::leading_zeros ](i: u32) -> (r: u32) ensures r == u32_leading_zeros(i), ;`
+- `pub assume_specification[ u32::leading_ones ](i: u32) -> (r: u32) ensures r == u32_leading_ones(i), ;`
+- `pub uninterp spec fn u32_reverse_bits(i: u32) -> u32;`
+- `pub assume_specification[ u32::reverse_bits ](i: u32) -> (r: u32) ensures r == u32_reverse_bits(i), opens_invariants none no_unwind ;`
+- `pub closed spec fn u64_trailing_zeros(i: u64) -> u32 decreases i,`
+- `pub open spec fn u64_leading_zeros(i: u64) -> int decreases i,`
+- `pub open spec fn u64_trailing_ones(i: u64) -> u32`
+- `pub open spec fn u64_leading_ones(i: u64) -> u32`
+- `pub assume_specification[ u64::trailing_zeros ](i: u64) -> (r: u32) ensures r == u64_trailing_zeros(i), ;`
+- `pub assume_specification[ u64::trailing_ones ](i: u64) -> (r: u32) ensures r == u64_trailing_ones(i), ;`
+- `pub assume_specification[ u64::leading_zeros ](i: u64) -> (r: u32) ensures r as int == u64_leading_zeros(i), ;`
+- `pub assume_specification[ u64::leading_ones ](i: u64) -> (r: u32) ensures r == u64_leading_ones(i), ;`
+- `pub uninterp spec fn u64_reverse_bits(i: u64) -> u64;`
+- `pub assume_specification[ u64::reverse_bits ](i: u64) -> (r: u64) ensures r == u64_reverse_bits(i), opens_invariants none no_unwind ;`
+- `pub closed spec fn u128_trailing_zeros(i: u128) -> u32 decreases i,`
+- `pub closed spec fn u128_leading_zeros(i: u128) -> u32 decreases i,`
+- `pub assume_specification[ u128::trailing_zeros ](i: u128) -> (r: u32) ensures r == u128_trailing_zeros(i), ;`
+- `pub assume_specification[ u128::leading_zeros ](i: u128) -> (r: u32) ensures r == u128_leading_zeros(i), ;`
+- `pub closed spec fn usize_trailing_zeros(i: usize) -> u32 decreases i,`
+- `pub closed spec fn usize_leading_zeros(i: usize) -> u32 decreases i,`
+- `pub assume_specification[ usize::trailing_zeros ](i: usize) -> (r: u32) ensures r == usize_trailing_zeros(i), ;`
+- `pub assume_specification[ usize::leading_zeros ](i: usize) -> (r: u32) ensures r == usize_leading_zeros(i), ;`
+- `pub open spec fn nat_count_ones(n: nat) -> nat`
+- `pub assume_specification[ u8::count_ones ](i: u8) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub assume_specification[ u16::count_ones ](i: u16) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub assume_specification[ u32::count_ones ](i: u32) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub assume_specification[ u64::count_ones ](i: u64) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub assume_specification[ u128::count_ones ](i: u128) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub assume_specification[ usize::count_ones ](i: usize) -> u32 returns bits::nat_count_ones(i as nat) as u32, opens_invariants none no_unwind ;`
+- `pub broadcast group group_bits_axioms`
+
+## vstd::std_specs::num
+
+- `pub open spec fn next_multiple_of(x: int, y: int) -> int recommends y > 0,`
+- `pub assume_specification[<$uN as Clone>::clone](x: &$uN) -> (res: $uN) ensures res == x;`
+- `pub assume_specification[<$uN as PartialEq<$uN>>::eq](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN as PartialEq<$uN>>::ne](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN as Ord>::cmp](x: &$uN, y: &$uN) -> Ordering;`
+- `pub assume_specification[<$uN as PartialOrd<$uN>>::partial_cmp](x: &$uN, y: &$uN) -> Option<Ordering>;`
+- `pub assume_specification[<$uN as PartialOrd<$uN>>::lt](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN as PartialOrd<$uN>>::le](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN as PartialOrd<$uN>>::gt](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN as PartialOrd<$uN>>::ge](x: &$uN, y: &$uN) -> bool;`
+- `pub assume_specification[<$uN>::wrapping_add](x: $uN, y: $uN) -> $uN returns $mod_u::wrapping_add(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::wrapping_add_signed](x: $uN, y: $iN) -> $uN returns $mod_u::wrapping_add_signed(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::wrapping_sub](x: $uN, y: $uN) -> $uN returns $mod_u::wrapping_sub(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::wrapping_mul](x: $uN, y: $uN) -> $uN returns $mod_u::wrapping_mul(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::wrapping_shl](x: $uN, rhs: u32) -> $uN returns $mod_u::wrapping_shl(x, rhs) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::wrapping_shr](x: $uN, rhs: u32) -> $uN returns $mod_u::wrapping_shr(x, rhs) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::rotate_left](x: $uN, n: u32) -> $uN returns $mod_u::rotate_left(x, n) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::rotate_right](x: $uN, n: u32) -> $uN returns $mod_u::rotate_right(x, n) opens_invariants none no_unwind;`
+- `pub assume_specification[<$uN>::checked_add](x: $uN, y: $uN) -> Option<$uN> returns ( if x + y > <$uN>::MAX`
+- `pub assume_specification[<$uN>::checked_add_signed](x: $uN, y: $iN) -> Option<$uN> returns ( if x + y > <$uN>::MAX || x + y < 0`
+- `pub assume_specification[<$uN>::checked_sub](x: $uN, y: $uN) -> Option<$uN> returns ( if x - y < 0`
+- `pub assume_specification[<$uN>::checked_mul](x: $uN, y: $uN) -> Option<$uN> returns ( if x * y > <$uN>::MAX`
+- `pub assume_specification[<$uN>::checked_next_multiple_of](x: $uN, rhs: $uN) -> Option<$uN> returns ( if rhs == 0`
+- `pub open spec fn checked_div(x: $uN, y: $uN) -> Option<$uN>`
+- `pub assume_specification[<$uN>::checked_div](lhs: $uN, rhs: $uN) -> (result: Option<$uN>) ensures result == checked_div(lhs, rhs), no_unwind;`
+- `pub assume_specification[<$uN>::checked_div_euclid](lhs: $uN, rhs: $uN) -> (result: Option<$uN>) ensures result == checked_div(lhs, rhs), no_unwind;`
+- `pub assume_specification[<$uN>::checked_rem](lhs: $uN, rhs: $uN) -> Option<$uN> returns ( if rhs == 0`
+- `pub assume_specification[<$uN>::checked_rem_euclid](lhs: $uN, rhs: $uN) -> Option<$uN> returns ( if rhs == 0`
+- `pub assume_specification[<$uN>::saturating_add](x: $uN, y: $uN) -> $uN returns ( if x + y > <$uN>::MAX`
+- `pub assume_specification[<$uN>::saturating_sub](x: $uN, y: $uN) -> $uN returns ( if x - y < <$uN>::MIN`
+- `pub assume_specification[<$uN>::saturating_mul](x: $uN, y: $uN) -> $uN returns ( if x * y > <$uN>::MAX`
+- `pub assume_specification[<$uN>::is_multiple_of](x: $uN, y: $uN) -> bool returns ( if y == 0 { x == 0 } else { x % y == 0 } ) no_unwind;`
+- `pub assume_specification[<$iN as Clone>::clone](x: &$iN) -> (res: $iN) ensures res == x;`
+- `pub assume_specification[<$iN as PartialEq<$iN>>::eq](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN as PartialEq<$iN>>::ne](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN as Ord>::cmp](x: &$iN, y: &$iN) -> Ordering;`
+- `pub assume_specification[<$iN as PartialOrd<$iN>>::partial_cmp](x: &$iN, y: &$iN) -> Option<Ordering>;`
+- `pub assume_specification[<$iN as PartialOrd<$iN>>::lt](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN as PartialOrd<$iN>>::le](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN as PartialOrd<$iN>>::gt](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN as PartialOrd<$iN>>::ge](x: &$iN, y: &$iN) -> bool;`
+- `pub assume_specification[<$iN>::wrapping_add](x: $iN, y: $iN) -> $iN returns $mod_i::wrapping_add(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::wrapping_add_unsigned](x: $iN, y: $uN) -> $iN returns $mod_i::wrapping_add_unsigned(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::wrapping_sub](x: $iN, y: $iN) -> (res: $iN) returns $mod_i::wrapping_sub(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::wrapping_mul](x: $iN, y: $iN) -> $iN returns $mod_i::wrapping_mul(x, y) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::wrapping_shl](x: $iN, rhs: u32) -> $iN returns $mod_i::wrapping_shl(x, rhs) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::wrapping_shr](x: $iN, rhs: u32) -> $iN returns $mod_i::wrapping_shr(x, rhs) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::rotate_left](x: $iN, n: u32) -> $iN returns $mod_i::rotate_left(x, n) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::rotate_right](x: $iN, n: u32) -> $iN returns $mod_i::rotate_right(x, n) opens_invariants none no_unwind;`
+- `pub assume_specification[<$iN>::checked_add](x: $iN, y: $iN) -> Option<$iN> returns ( if x + y > <$iN>::MAX || x + y < <$iN>::MIN`
+- `pub assume_specification[<$iN>::checked_add_unsigned](x: $iN, y: $uN) -> Option<$iN> returns ( if x + y > <$iN>::MAX`
+- `pub assume_specification[<$iN>::checked_sub](x: $iN, y: $iN) -> Option<$iN> returns ( if x - y > <$iN>::MAX || x - y < <$iN>::MIN`
+- `pub assume_specification[<$iN>::checked_sub_unsigned](x: $iN, y: $uN) -> Option<$iN> returns ( if x - y < <$iN>::MIN`
+- `pub assume_specification[<$iN>::checked_mul](x: $iN, y: $iN) -> Option<$iN> returns ( if x * y > <$iN>::MAX || x * y < <$iN>::MIN`
+- `pub assume_specification[<$iN>::checked_div](lhs: $iN, rhs: $iN) -> Option<$iN> returns ( if rhs == 0 || (lhs == <$iN>::MIN && rhs == -1)`
+- `pub assume_specification[<$iN>::checked_div_euclid](lhs: $iN, rhs: $iN) -> Option<$iN> returns ( if rhs == 0 || (lhs == <$iN>::MIN && rhs == -1)`
+- `pub assume_specification[<$iN>::checked_rem](lhs: $iN, rhs: $iN) -> Option<$iN> returns ( if rhs == 0 || (lhs == <$iN>::MIN && rhs == -1)`
+- `pub assume_specification[<$iN>::checked_rem_euclid](lhs: $iN, rhs: $iN) -> Option<$iN> returns ( if rhs == 0 || (lhs == <$iN>::MIN && rhs == -1)`
+
+## vstd::seq
+
+- `pub closed spec fn empty() -> Seq<A>`
+- `pub closed spec fn new(len: nat, f: spec_fn(int) -> A) -> Seq<A> decreases len,`
+- `pub closed spec fn len(self) -> nat`
+- `pub closed spec fn index(self, i: int) -> A recommends 0 <= i < self.len(),`
+- `pub open spec fn spec_index(self, i: int) -> A recommends 0 <= i < self.len(),`
+- `pub open spec fn spec_index_range_full(self) -> Seq<A>`
+- `pub open spec fn spec_index_range_from<I: Integer>(self, i: I) -> Seq<A> recommends 0 <= i as int <= self.len(),`
+- `pub open spec fn spec_index_range_to<J: Integer>(self, j: J) -> Seq<A> recommends 0 <= j as int <= self.len(),`
+- `pub open spec fn spec_index_range_to_inclusive<J: Integer>(self, j: J) -> Seq<A> recommends 0 <= (j as int) < self.len(),`
+- `pub open spec fn spec_index_range<I: Integer, J: Integer>(self, i: I, j: J) -> Seq<A> recommends 0 <= i as int <= j as int <= self.len(),`
+- `pub open spec fn spec_index_range_inclusive<I: Integer, J: Integer>(self, i: I, j: J) -> Seq<A> recommends 0 <= i as int <= (j as int) < self.len(),`
+- `pub closed spec fn push(self, a: A) -> Seq<A>`
+- `pub closed spec fn update(self, i: int, a: A) -> Seq<A> recommends 0 <= i < self.len(),`
+- `pub closed spec fn subrange(self, start_inclusive: int, end_exclusive: int) -> Seq<A> recommends 0 <= start_inclusive <= end_exclusive <= self.len(),`
+- `pub open spec fn take(self, n: int) -> Seq<A>`
+- `pub open spec fn skip(self, n: int) -> Seq<A>`
+- `pub closed spec fn add(self, rhs: Seq<A>) -> Seq<A>`
+- `pub open spec fn spec_add(self, rhs: Seq<A>) -> Seq<A>`
+- `pub open spec fn last(self) -> A recommends 0 < self.len(),`
+- `pub open spec fn first(self) -> A recommends 0 < self.len(),`
+- `pub broadcast proof fn lemma_seq_index_decreases<A>(s: Seq<A>, i: int) requires 0 <= i < s.len(), ensures #[trigger] (decreases_to!(s => s[i])),`
+- `pub broadcast proof fn lemma_seq_subrange_decreases<A>(s: Seq<A>, i: int, j: int) requires 0 <= i <= j <= s.len(), s[i..j].len() < s.len(), ensures #[trigger] (decreases_to!(s => s[i..j])),`
+- `pub broadcast proof fn lemma_seq_empty<A>() ensures #[trigger] Seq::<A>::empty().len() == 0,`
+- `pub broadcast proof fn lemma_seq_new_len<A>(len: nat, f: spec_fn(int) -> A) ensures #[trigger] Seq::new(len, f).len() == len, decreases len,`
+- `pub broadcast proof fn lemma_seq_new_index<A>(len: nat, f: spec_fn(int) -> A, i: int) requires 0 <= i < len, ensures #[trigger] Seq::new(len, f)[i] == f(i), decreases len,`
+- `pub broadcast proof fn lemma_seq_push_len<A>(s: Seq<A>, a: A) ensures #[trigger] s.push(a).len() == s.len() + 1,`
+- `pub broadcast proof fn lemma_seq_push_index_same<A>(s: Seq<A>, a: A, i: int) requires i == s.len(), ensures #[trigger] s.push(a)[i] == a,`
+- `pub broadcast proof fn lemma_seq_push_index_different<A>(s: Seq<A>, a: A, i: int) requires i < s.len(), ensures #[trigger] s.push(a)[i] == s[i],`
+- `pub broadcast proof fn lemma_seq_push_index_different_alt<A>(s: Seq<A>, a: A, i: int) requires i < s.len(), ensures (#[trigger] s.push(a))[i] == #[trigger] s[i],`
+- `pub broadcast proof fn lemma_seq_update_len<A>(s: Seq<A>, i: int, a: A) ensures #[trigger] s.update(i, a).len() == s.len(), decreases i,`
+- `pub broadcast proof fn lemma_seq_update_same<A>(s: Seq<A>, i: int, a: A) requires 0 <= i < s.len(), ensures #[trigger] s.update(i, a)[i] == a,`
+- `pub broadcast proof fn lemma_seq_update_same_alt<A>(s: Seq<A>, i: int, a: A) requires 0 <= i < s.len(), ensures #![trigger s.update(i, a), s[i]] s.update(i, a)[i] == a,`
+- `pub broadcast proof fn lemma_seq_update_different<A>(s: Seq<A>, i1: int, i2: int, a: A) requires i1 != i2, ensures #[trigger] s.update(i2, a)[i1] == s[i1],`
+- `pub broadcast proof fn lemma_seq_update_different_alt<A>(s: Seq<A>, i1: int, i2: int, a: A) requires i1 != i2, ensures (#[trigger] s.update(i2, a))[i1] == #[trigger] s[i1],`
+- `pub broadcast proof fn lemma_seq_ext_equal<A>(s1: Seq<A>, s2: Seq<A>) ensures #[trigger] (s1 =~= s2) <==>`
+- `pub broadcast proof fn lemma_seq_ext_equal_deep<A>(s1: Seq<A>, s2: Seq<A>) ensures #[trigger] (s1 =~~= s2) <==>`
+- `pub broadcast proof fn lemma_seq_subrange_len<A>(s: Seq<A>, j: int, k: int) requires 0 <= j <= k <= s.len(), ensures #[trigger] s[j..k].len() == k - j,`
+- `pub broadcast proof fn lemma_seq_subrange_composition<A>( s: Seq<A>, i1: int, j1: int, i2: int, j2: int, ) requires 0 <= i1 <= j1 <= s.len(), 0 <= i2 <= j2 <= j1 - i1, ensures #[trigger] s[i1..j1][i2..j2] == s[i1 + i2..i1 + j2],`
+- `pub broadcast proof fn lemma_seq_subrange_index<A>(s: Seq<A>, j: int, k: int, i: int) requires 0 <= j <= k <= s.len(), 0 <= i < k - j, ensures #[trigger] s[j..k][i] == s[i + j],`
+- `pub broadcast proof fn lemma_seq_subrange_index_alt<A>(s: Seq<A>, j: int, k: int, i: int) requires 0 <= j <= k <= s.len(), 0 <= i - j < k - j, ensures (#[trigger] s[j..k])[i - j] == #[trigger] s[i],`
+- `pub broadcast proof fn lemma_seq_two_subranges_index<A>(s: Seq<A>, j: int, k1: int, k2: int, i: int) requires 0 <= j <= k1 <= s.len(), 0 <= j <= k2 <= s.len(), 0 <= i < k1 - j, 0 <= i < k2 - j, ensures #[trigger] s[j..k1][i] == (#[trigger] s[j..k2])[i],`
+- `pub broadcast proof fn lemma_seq_add_len<A>(s1: Seq<A>, s2: Seq<A>) ensures #[trigger] s1.add(s2).len() == s1.len() + s2.len(),`
+- `pub broadcast proof fn lemma_seq_add_index1<A>(s1: Seq<A>, s2: Seq<A>, i: int) requires i < s1.len(), ensures #[trigger] s1.add(s2)[i] == s1[i],`
+- `pub broadcast proof fn lemma_seq_add_index2<A>(s1: Seq<A>, s2: Seq<A>, i: int) requires s1.len() <= i < s1.len() + s2.len(), ensures #[trigger] s1.add(s2)[i] == s2[i - s1.len()],`
+- `pub broadcast proof fn lemma_seq_add_index1_alt<A>(s1: Seq<A>, s2: Seq<A>, i: int) requires 0 <= i < s1.len(), ensures (#[trigger] s1.add(s2))[i] == #[trigger] s1[i],`
+- `pub broadcast proof fn lemma_seq_add_index2_alt<A>(s1: Seq<A>, s2: Seq<A>, i: int) requires 0 <= i < s2.len(), ensures (#[trigger] s1.add(s2))[i + s1.len()] == #[trigger] s2[i],`
+- `pub broadcast group group_seq_axioms`
+- `pub broadcast group group_seq_lemmas`
+- `pub broadcast group group_seq_lemmas_expensive`
+
+## vstd::seq_lib
+
+- `pub open spec fn map<B>(self, f: spec_fn(int, A) -> B) -> Seq<B>`
+- `pub open spec fn map_values<B>(self, f: spec_fn(A) -> B) -> Seq<B>`
+- `pub open spec fn flat_map<B>(self, f: spec_fn(A) -> Seq<B>) -> Seq<B>`
+- `pub open spec fn as_ref(&self) -> Seq<&A>`
+- `pub broadcast proof fn lemma_as_ref_index(self, i: int) requires 0 <= i < self.len(), ensures #![trigger self.as_ref(), self[i]] *self.as_ref()[i] == self[i],`
+- `pub open spec fn is_prefix_of(self, other: Self) -> bool`
+- `pub open spec fn is_suffix_of(self, other: Self) -> bool`
+- `pub closed spec fn sort_by(self, leq: spec_fn(A, A) -> bool) -> Seq<A> recommends total_ordering(leq), decreases self.len(),`
+- `pub open spec fn all(self, pred: spec_fn(A) -> bool) -> bool`
+- `pub open spec fn any(self, pred: spec_fn(A) -> bool) -> bool`
+- `pub open spec fn exactly_one(self, pred: spec_fn(A) -> bool) -> bool`
+- `pub proof fn lemma_sort_by_ensures(self, leq: spec_fn(A, A) -> bool) requires total_ordering(leq), ensures self.to_multiset() =~= self.sort_by(leq).to_multiset(), sorted_by(self.sort_by(leq), leq), forall|x: A| !self.contains(x) ==> !(#[trigger] self.sort_by(leq).contains(x)), decreases self.len(),`
+- `pub open spec fn filter(self, pred: spec_fn(A) -> bool) -> Self decreases self.len(),`
+- `pub broadcast proof fn lemma_filter_len(self, pred: spec_fn(A) -> bool) ensures #[trigger] self.filter(pred).len() <= self.len(), decreases self.len(),`
+- `pub broadcast proof fn lemma_filter_pred(self, pred: spec_fn(A) -> bool, i: int) requires 0 <= i < self.filter(pred).len(), ensures pred(#[trigger] self.filter(pred)[i]),`
+- `pub broadcast proof fn lemma_filter_contains(self, pred: spec_fn(A) -> bool, i: int) requires 0 <= i < self.len() && pred(self[i]), ensures #[trigger] self.filter(pred).contains(self[i]),`
+- `pub open spec fn filter_index(self, pred: spec_fn(int) -> bool) -> Self decreases self.len(),`
+- `pub open spec fn filter_index_range(self, pred: spec_fn(int) -> bool) -> bool`
+- `pub open spec fn filter_index_domain(self, pred: spec_fn(int) -> bool) -> bool`
+- `pub broadcast proof fn lemma_filter_index(self, pred: spec_fn(int) -> bool) ensures (#[trigger] self.filter_index(pred)).len() <= self.len(), self.filter_index_range(pred), self.filter_index_domain(pred), decreases self.len(),`
+- `pub proof fn lemma_filter_index_head(self, pred: spec_fn(int) -> bool) requires self.len() > 0, ensures pred(0) ==> self.filter_index(pred) == seq![self[0]] + self.drop_first().filter_index( |i: int| pred(i + 1), ), !pred(0) ==> self.filter_index(pred) == self.drop_first().filter_index( |i: int| pred(i + 1), ), decreases self.len(),`
+- `pub open spec fn max_via(self, leq: spec_fn(A, A) -> bool) -> A recommends self.len() > 0, decreases self.len(),`
+- `pub open spec fn min_via(self, leq: spec_fn(A, A) -> bool) -> A recommends self.len() > 0, decreases self.len(),`
+- `pub open spec fn contains(self, needle: A) -> bool`
+- `pub open spec fn index_of(self, needle: A) -> int`
+- `pub closed spec fn index_of_first(self, needle: A) -> (result: Option<int>)`
+- `pub closed spec fn index_of_last(self, needle: A) -> Option<int>`
+- `pub open spec fn drop_last(self) -> Seq<A> recommends self.len() >= 1,`
+- `pub open spec fn drop_first(self) -> Seq<A> recommends self.len() >= 1,`
+- `pub open spec fn no_duplicates(self) -> bool`
+- `pub open spec fn disjoint(self, other: Self) -> bool`
+- `pub closed spec fn to_set(self) -> Set<A>`
+- `pub open spec fn to_iset(self) -> ISet<A>`
+- `pub closed spec fn to_multiset(self) -> Multiset<A> decreases self.len(),`
+- `pub open spec fn insert(self, i: int, a: A) -> Seq<A> recommends 0 <= i <= self.len(),`
+- `pub open spec fn remove(self, i: int) -> Seq<A> recommends 0 <= i < self.len(),`
+- `pub open spec fn remove_value(self, val: A) -> Seq<A>`
+- `pub open spec fn reverse(self) -> Seq<A> decreases self.len(),`
+- `pub open spec fn zip_with<B>(self, other: Seq<B>) -> Seq<(A, B)> recommends self.len() == other.len(), decreases self.len(),`
+- `pub open spec fn zip_truncate<B>(self, other: Seq<B>) -> Seq<(A, B)>`
+- `pub open spec fn fold_left<B>(self, b: B, f: spec_fn(B, A) -> B) -> (res: B) decreases self.len(),`
+- `pub open spec fn fold_left_alt<B>(self, b: B, f: spec_fn(B, A) -> B) -> (res: B) decreases self.len(),`
+- `pub broadcast proof fn lemma_fold_left_split<B>(self, b: B, f: spec_fn(B, A) -> B, k: int) requires 0 <= k <= self.len(), ensures self[k..].fold_left((#[trigger] self[..k].fold_left(b, f)), f) == self.fold_left(b, f), decreases self.len(),`
+- `pub proof fn lemma_fold_left_alt<B>(self, b: B, f: spec_fn(B, A) -> B) ensures self.fold_left(b, f) == self.fold_left_alt(b, f), decreases self.len(),`
+- `pub proof fn lemma_reverse_fold_left<B>(self, v: B, f: spec_fn(B, A) -> B) ensures self.reverse().fold_left(v, f) == self.fold_right(|a: A, b: B| f(b, a), v),`
+- `pub open spec fn fold_right<B>(self, f: spec_fn(A, B) -> B, b: B) -> (res: B) decreases self.len(),`
+- `pub open spec fn fold_right_alt<B>(self, f: spec_fn(A, B) -> B, b: B) -> (res: B) decreases self.len(),`
+- `pub broadcast proof fn lemma_fold_right_split<B>(self, f: spec_fn(A, B) -> B, b: B, k: int) requires 0 <= k <= self.len(), ensures self[..k].fold_right(f, (#[trigger] self[k..].fold_right(f, b))) == self.fold_right( f, b, ), decreases self.len(),`
+- `pub proof fn lemma_fold_right_commute_one<B>(self, a: A, f: spec_fn(A, B) -> B, v: B) requires commutative_foldr(f), ensures self.fold_right(f, f(a, v)) == f(a, self.fold_right(f, v)), decreases self.len(),`
+- `pub proof fn lemma_fold_right_alt<B>(self, f: spec_fn(A, B) -> B, b: B) ensures self.fold_right(f, b) == self.fold_right_alt(f, b), decreases self.len(),`
+- `pub proof fn lemma_reverse_fold_right<B>(self, v: B, f: spec_fn(A, B) -> B) ensures self.reverse().fold_right(f, v) == self.fold_left(v, |b: B, a: A| f(a, b)), decreases self.len(),`
+- `pub proof fn lemma_multiset_has_no_duplicates(self) requires self.no_duplicates(), ensures forall|x: A| self.to_multiset().contains(x) ==> self.to_multiset().count(x) == 1, decreases self.len(),`
+- `pub proof fn lemma_multiset_has_no_duplicates_conv(self) requires forall|x: A| self.to_multiset().contains(x) ==> self.to_multiset().count(x) == 1, ensures self.no_duplicates(),`
+- `pub proof fn lemma_reverse_to_multiset(self) ensures self.reverse().to_multiset() =~= self.to_multiset(), decreases self.len(),`
+- `pub proof fn lemma_add_last_back(self) requires 0 < self.len(), ensures #[trigger] self.drop_last().push(self.last()) =~= self,`
+- `pub proof fn lemma_indexing_implies_membership(self, f: spec_fn(A) -> bool) requires forall|i: int| 0 <= i < self.len() ==> #[trigger] f(#[trigger] self[i]), ensures forall|x: A| #[trigger] self.contains(x) ==> #[trigger] f(x),`
+- `pub proof fn lemma_membership_implies_indexing(self, f: spec_fn(A) -> bool) requires forall|x: A| #[trigger] self.contains(x) ==> #[trigger] f(x), ensures forall|i: int| 0 <= i < self.len() ==> #[trigger] f(self[i]),`
+- `pub proof fn lemma_split_at(self, pos: int) requires 0 <= pos <= self.len(), ensures self[..pos] + self[pos..] =~= self,`
+- `pub proof fn lemma_element_from_slice(self, new: Seq<A>, a: int, b: int, pos: int) requires 0 <= a <= b <= self.len(), new == self[a..b], a <= pos < b, ensures pos - a < new.len(), new[pos - a] == self[pos],`
+- `pub proof fn lemma_slice_of_slice(self, s1: int, e1: int, s2: int, e2: int) requires 0 <= s1 <= e1 <= self.len(), 0 <= s2 <= e2 <= e1 - s1, ensures self[s1..e1][s2..e2] =~= self[s1 + s2..s1 + e2],`
+- `pub proof fn lemma_cardinality_of_set(self) ensures self.to_set().len() <= self.len(),`
+- `pub proof fn lemma_cardinality_of_empty_set_is_0(self) ensures self.to_set().len() == 0 <==> self.len() == 0,`
+- `pub proof fn lemma_no_dup_set_cardinality(self) requires self.to_set().len() == self.len(), ensures self.no_duplicates(), decreases self.len(),`
+- `pub broadcast proof fn lemma_to_set_map_commutes<B>(self, f: spec_fn(A) -> B) ensures #[trigger] self.to_set().map(f) =~= self.map_values(f).to_set(),`
+- `pub broadcast proof fn lemma_to_iset_map_commutes<B>(self, f: spec_fn(A) -> B) ensures #[trigger] self.to_iset().map(f) =~= self.map_values(f).to_iset(),`
+- `pub broadcast proof fn lemma_to_set_insert_commutes(sq: Seq<A>, elt: A) ensures #[trigger] (sq + seq![elt]).to_set() =~= sq.to_set().insert(elt),`
+- `pub broadcast proof fn lemma_to_iset_insert_commutes(sq: Seq<A>, elt: A) ensures #[trigger] (sq + seq![elt]).to_iset() =~= sq.to_iset().insert(elt),`
+- `pub open spec fn update_subrange_with(self, off: int, vs: Self) -> Self recommends 0 <= off, off + vs.len() <= self.len(),`
+- `pub broadcast proof fn lemma_seq_skip_skip(self, i: int) ensures 0 <= i < self.len() ==> self[i..][1..] =~= #[trigger] self[i + 1..],`
+- `pub proof fn lemma_contains_to_index(self, elem: A) -> (idx: int) requires self.contains(elem), ensures 0 <= idx < self.len() && self[idx] == elem, decreases self.len(),`
+- `pub proof fn lemma_all_from_head_tail(self, pred: spec_fn(A) -> bool) requires self.len() > 0, pred(self[0]) && self[1..].all(|x| pred(x)), ensures self.all(|x| pred(x)),`
+- `pub proof fn lemma_any_tail(self, pred: spec_fn(A) -> bool) requires self.any(|x| pred(x)), ensures !pred(self[0]) ==> self[1..].any(|x| pred(x)),`
+- `pub open spec fn remove_duplicates(self, seen: Seq<A>) -> Seq<A> decreases self.len(),`
+- `pub broadcast proof fn lemma_remove_duplicates_properties(self, seen: Seq<A>) ensures forall|x| (self + seen).contains(x) <==> #[trigger] self.remove_duplicates(seen).contains(x), #[trigger] self.remove_duplicates(seen).len() <= self.len() + seen.len(), decreases self.len(),`
+- `pub proof fn lemma_remove_duplicates_append_index(self, i: int, seen: Seq<A>) requires 0 <= i < self.len(), ensures self.remove_duplicates(seen) == self[i..].remove_duplicates( self[..i].remove_duplicates(seen), ), decreases self.len(),`
+- `pub proof fn lemma_remove_duplicates_append(self, x: A, seen: Seq<A>) ensures (self + seen).contains(x) ==> (self + seq![x]).remove_duplicates(seen) == self.remove_duplicates(seen), !(self + seen).contains(x) ==> (self + seq![x]).remove_duplicates(seen) == self.remove_duplicates(seen) + seq![x], decreases self.len(),`
+- `pub proof fn lemma_all_neg_filter_empty(self, pred: spec_fn(A) -> bool) requires self.all(|x: A| !pred(x)), ensures self.filter(pred).len() == 0, decreases self.len(),`
+- `pub open spec fn filter_map<B>(self, f: spec_fn(A) -> Option<B>) -> Seq<B> decreases self.len(),`
+- `pub broadcast proof fn lemma_filter_contains_rev(self, p: spec_fn(A) -> bool, elem: A) requires #[trigger] self.filter(p).contains(elem), ensures self.contains(elem), decreases self.len(),`
+- `pub broadcast proof fn lemma_filter_map_contains<B>(self, f: spec_fn(A) -> Option<B>, elt: B) requires #[trigger] self.filter_map(f).contains(elt), ensures exists|t: A| #[trigger] self.contains(t) && f(t) == Some(elt), decreases self.len(),`
+- `pub proof fn lemma_take_succ(xs: Seq<A>, k: int) requires 0 <= k < xs.len(), ensures xs[..k + 1] =~= xs[..k] + seq![xs[k]],`
+- `pub proof fn lemma_filter_map_singleton<B>(a: A, f: spec_fn(A) -> Option<B>) ensures seq![a].filter_map(f) =~= match f(a)`
+- `pub broadcast proof fn lemma_filter_map_take_succ<B>(self, f: spec_fn(A) -> Option<B>, i: int) requires 0 <= i < self.len(), ensures #[trigger] self[..i + 1].filter_map(f) =~= self[..i].filter_map(f) + (match f(self[i])`
+- `pub open spec fn filter_alt(self, p: spec_fn(A) -> bool) -> Seq<A>`
+- `pub broadcast proof fn lemma_filter_prepend(self, x: A, p: spec_fn(A) -> bool) ensures #[trigger] (seq![x] + self).filter(p) == (if p(x)`
+- `pub proof fn lemma_filter_eq_filter_alt(self, p: spec_fn(A) -> bool) ensures self.filter(p) =~= self.filter_alt(p), decreases self.len(),`
+- `pub proof fn lemma_filter_monotone(self, ys: Seq<A>, p: spec_fn(A) -> bool) requires self.is_prefix_of(ys), ensures self.filter(p).is_prefix_of(ys.filter(p)), decreases self.len(),`
+- `pub proof fn lemma_filter_take_len(self, p: spec_fn(A) -> bool, i: int) requires 0 <= i <= self.len(), ensures self.filter(p).len() >= self[..i].filter(p).len(), decreases i,`
+- `pub broadcast proof fn lemma_filter_len_push(self, p: spec_fn(A) -> bool, elem: A) ensures #[trigger] self.push(elem).filter(p).len() == self.filter(p).len() + (if p(elem)`
+- `pub broadcast proof fn lemma_index_contains(self, i: int) requires 0 <= i < self.len(), ensures self.contains(#[trigger] self[i]),`
+- `pub broadcast proof fn lemma_take_succ_push(self, i: int) requires 0 <= i < self.len(), ensures #[trigger] self[..i + 1] =~= self[..i].push(self[i]),`
+- `pub broadcast proof fn lemma_take_len(self) ensures #[trigger] self[..self.len()] == self,`
+- `pub broadcast proof fn lemma_take_any_succ(self, p: spec_fn(A) -> bool, i: int) requires 0 <= i < self.len(), ensures #[trigger] self[..i + 1].any(p) <==> self[..i].any(p) || p(self[i]),`
+- `pub proof fn lemma_no_duplicates_injective<B>(self, f: spec_fn(A) -> B) requires injective(f), ensures self.no_duplicates() <==> self.map_values(f).no_duplicates(),`
+- `pub broadcast proof fn lemma_push_map_commute<B>(self, f: spec_fn(A) -> B, x: A) ensures self.map_values(f).push(f(x)) =~= #[trigger] self.push(x).map_values(f), decreases self.len(),`
+- `pub broadcast proof fn lemma_push_to_set_commute(self, elem: A) ensures #[trigger] self.push(elem).to_set() =~= self.to_set().insert(elem),`
+- `pub broadcast proof fn lemma_filter_push(self, elem: A, pred: spec_fn(A) -> bool) ensures #[trigger] self.push(elem).filter(pred) == if pred(elem)`
+- `pub proof fn lemma_zip_with_contains_index<B>(self, b: Seq<B>, i: int) requires 0 <= i < self.len(), self.len() == b.len(), ensures self.zip_with(b).contains((self[i], b[i])),`
+- `pub proof fn lemma_zip_with_uncurry_all<B>(self, b: Seq<B>, f: spec_fn(A, B) -> bool) requires self.len() == b.len(), ensures self.zip_with(b).all(|p: (A, B)| f(p.0, p.1)) <==> forall|i: int| 0 <= i < self.len() ==> f(self[i], b[i]),`
+- `pub proof fn lemma_flat_map_push<B>(self, f: spec_fn(A) -> Seq<B>, elem: A) ensures self.push(elem).flat_map(f) =~= self.flat_map(f) + f(elem), decreases self.len(),`
+- `pub broadcast proof fn lemma_flat_map_take_append<B>(self, f: spec_fn(A) -> Seq<B>, i: int) requires 0 <= i < self.len(), ensures #[trigger] self[..i + 1].flat_map(f) =~= self[..i].flat_map(f) + f(self[i]), decreases i,`
+- `pub broadcast proof fn lemma_flat_map_singleton<B>(self, f: spec_fn(A) -> Seq<B>) requires #[trigger] self.len() == 1, ensures #[trigger] self.flat_map(f) == f(self[0]),`
+- `pub broadcast proof fn lemma_map_take_succ<B>(self, f: spec_fn(A) -> B, i: int) requires 0 <= i < self.len(), ensures #[trigger] self[..i + 1].map_values(f) =~= self[..i].map_values(f).push(f(self[i])),`
+- `pub broadcast proof fn lemma_prefix_index_eq(self, prefix: Seq<A>) requires #[trigger] prefix.is_prefix_of(self), ensures forall|i: int| 0 <= i < prefix.len() ==> prefix[i] == self[i],`
+- `pub broadcast proof fn lemma_prefix_concat(self, prefix1: Seq<A>, prefix2: Seq<A>) requires #[trigger] (prefix1 + prefix2).is_prefix_of(self), ensures prefix1.is_prefix_of(self),`
+- `pub broadcast proof fn lemma_prefix_chain_contains(self, prefix1: Seq<A>, prefix2: Seq<A>, t: A) requires #[trigger] (prefix1 + seq![t]).is_prefix_of(self), #[trigger] prefix1.is_prefix_of(prefix2), prefix2.is_prefix_of(self), prefix1 != prefix2, !prefix1.contains(t), ensures prefix2.contains(t),`
+- `pub broadcast proof fn lemma_prefix_append_unique(self, prefix1: Seq<A>, prefix2: Seq<A>, t: A) requires #[trigger] (prefix1 + seq![t]).is_prefix_of(self), #[trigger] (prefix2 + seq![t]).is_prefix_of(self), !prefix1.contains(t), !prefix2.contains(t), ensures prefix1 == prefix2,`
+- `pub broadcast proof fn lemma_all_push(self, p: spec_fn(A) -> bool, elem: A) requires self.all(p), p(elem), ensures #[trigger] self.push(elem).all(p),`
+- `pub proof fn lemma_concat_injective(self, s1: Seq<A>, s2: Seq<A>) ensures (self + s1 == self + s2) <==> (s1 == s2),`
+- `pub broadcast group group_seq_extra`
+- `pub open spec fn unref(self) -> Seq<A>`
+- `pub open spec fn unref(self) -> Seq<(A, B)>`
+- `pub proof fn lemma_filter_view_commute<S: View>( s: Seq<S>, p: spec_fn(S) -> bool, sp: spec_fn(S::V) -> bool, ) requires forall|s: S| p(s) <==> sp(s.view()), ensures s.filter(p).map_values(|x: S| x.view()) == s.map_values(|x: S| x.view()).filter(sp), decreases s.len(),`
+- `pub proof fn lemma_exactly_one_view<S: View>( s: Seq<S>, p: spec_fn(S) -> bool, sp: spec_fn(S::V) -> bool, ) requires forall|s: S| p(s) <==> sp(s.view()), injective(|x: S| x.view()), ensures s.exactly_one(p) <==> s.map_values(|x: S| x.view()).exactly_one(sp),`
+- `pub closed spec fn unzip(self) -> (Seq<A>, Seq<B>)`
+- `pub proof fn lemma_zip_of_unzip(self) ensures self.unzip().0.zip_with(self.unzip().1) =~= self,`
+- `pub open spec fn flatten(self) -> Seq<A> decreases self.len(),`
+- `pub open spec fn flatten_alt(self) -> Seq<A> decreases self.len(),`
+- `pub proof fn lemma_flatten_one_element(self) ensures self.len() == 1 ==> self.flatten() == self.first(),`
+- `pub proof fn lemma_flatten_length_ge_single_element_length(self, i: int) requires 0 <= i < self.len(), ensures self.flatten_alt().len() >= self[i].len(), decreases self.len(),`
+- `pub proof fn lemma_flatten_length_le_mul(self, j: int) requires forall|i: int| 0 <= i < self.len() ==> (#[trigger] self[i]).len() <= j, ensures self.flatten_alt().len() <= self.len() * j, decreases self.len(),`
+- `pub proof fn lemma_flatten_and_flatten_alt_are_equivalent(self) ensures self.flatten() =~= self.flatten_alt(), decreases self.len(),`
+- `pub broadcast proof fn lemma_flatten_push(self, elem: Seq<A>) ensures #[trigger] self.push(elem).flatten() =~= self.flatten() + elem, decreases self.len(),`
+- `pub broadcast proof fn lemma_flatten_singleton(self) requires #[trigger] self.len() == 1, ensures #[trigger] self.flatten() == self[0],`
+- `pub broadcast group group_seq_flatten`
+- `pub open spec fn max(self) -> int recommends 0 < self.len(), decreases self.len(),`
+- `pub open spec fn min(self) -> int recommends 0 < self.len(), decreases self.len(),`
+- `pub closed spec fn sort(self) -> Self`
+- `pub proof fn lemma_sort_ensures(self) ensures self.to_multiset() =~= self.sort().to_multiset(), sorted_by(self.sort(), |x: int, y: int| x <= y),`
+- `pub proof fn lemma_subrange_max(self, from: int, to: int) requires 0 <= from < to <= self.len(), ensures self[from..to].max() <= self.max(),`
+- `pub proof fn lemma_subrange_min(self, from: int, to: int) requires 0 <= from < to <= self.len(), ensures self[from..to].min() >= self.min(),`
+- `pub proof fn lemma_max_of_concat(x: Seq<int>, y: Seq<int>) requires 0 < x.len() && 0 < y.len(), ensures x.max() <= (x + y).max(), y.max() <= (x + y).max(), forall|elt: int| (x + y).contains(elt) ==> elt <= (x + y).max(), decreases x.len(),`
+- `pub proof fn lemma_min_of_concat(x: Seq<int>, y: Seq<int>) requires 0 < x.len() && 0 < y.len(), ensures (x + y).min() <= x.min(), (x + y).min() <= y.min(), forall|elt: int| (x + y).contains(elt) ==> (x + y).min() <= elt, decreases x.len(),`
+- `pub broadcast proof fn lemma_update_is_remove_insert<A>(s: Seq<A>, i: int, a: A) requires 0 <= i < s.len(), ensures #[trigger] s.update(i, a) =~= s.remove(i).insert(i, a), decreases s.len(),`
+- `pub proof fn lemma_append_last<A>(s1: Seq<A>, s2: Seq<A>) requires 0 < s2.len(), ensures (s1 + s2).last() == s2.last(),`
+- `pub proof fn lemma_concat_associative<A>(s1: Seq<A>, s2: Seq<A>, s3: Seq<A>) ensures s1.add(s2.add(s3)) =~= s1.add(s2).add(s3),`
+- `pub proof fn lemma_no_dup_in_concat<A>(a: Seq<A>, b: Seq<A>) requires a.no_duplicates(), b.no_duplicates(), forall|i: int, j: int| 0 <= i < a.len() && 0 <= j < b.len() ==> a[i] != b[j], ensures #[trigger] (a + b).no_duplicates(),`
+- `pub proof fn lemma_flatten_concat<A>(x: Seq<Seq<A>>, y: Seq<Seq<A>>) ensures (x + y).flatten() =~= x.flatten() + y.flatten(), decreases x.len(),`
+- `pub proof fn lemma_flatten_alt_concat<A>(x: Seq<Seq<A>>, y: Seq<Seq<A>>) ensures (x + y).flatten_alt() =~= x.flatten_alt() + y.flatten_alt(), decreases y.len(),`
+- `pub broadcast proof fn lemma_seq_union_to_multiset_commutative<A>(a: Seq<A>, b: Seq<A>) ensures #[trigger] (a + b).to_multiset() =~= (b + a).to_multiset(),`
+- `pub broadcast proof fn lemma_multiset_commutative<A>(a: Seq<A>, b: Seq<A>) ensures #[trigger] (a + b).to_multiset() =~= a.to_multiset().add(b.to_multiset()), decreases a.len(),`
+- `pub proof fn lemma_sorted_unique<A>(x: Seq<A>, y: Seq<A>, leq: spec_fn(A, A) -> bool) requires sorted_by(x, leq), sorted_by(y, leq), total_ordering(leq), x.to_multiset() == y.to_multiset(), ensures x =~= y, decreases x.len(), y.len(),`
+- `pub broadcast proof fn lemma_seq_contains<A>(s: Seq<A>, x: A) ensures #[trigger] s.contains(x) <==> exists|i: int| 0 <= i < s.len() && #[trigger] s[i] == x,`
+- `pub broadcast proof fn lemma_seq_empty_contains_nothing<A>(x: A) ensures !(#[trigger] Seq::<A>::empty().contains(x)),`
+- `pub broadcast proof fn lemma_seq_empty_equality<A>(s: Seq<A>) ensures #[trigger] s.len() == 0 ==> s =~= Seq::<A>::empty(),`
+- `pub broadcast proof fn lemma_seq_concat_contains_all_elements<A>(x: Seq<A>, y: Seq<A>, elt: A) ensures #[trigger] (x + y).contains(elt) <==> x.contains(elt) || y.contains(elt), decreases x.len(),`
+- `pub broadcast proof fn lemma_seq_contains_after_push<A>(s: Seq<A>, v: A, x: A) ensures #[trigger] s.push(v).contains(x) <==> v == x || s.contains(x),`
+- `pub broadcast proof fn lemma_seq_subrange_elements<A>(s: Seq<A>, start: int, stop: int, x: A) requires 0 <= start <= stop <= s.len(), ensures #[trigger] s[start..stop].contains(x) <==> (exists|i: int| 0 <= start <= i < stop <= s.len() && #[trigger] s[i] == x),`
+- `pub open spec fn commutative_foldr<A, B>(f: spec_fn(A, B) -> B) -> bool`
+- `pub open spec fn commutative_foldl<A, B>(f: spec_fn(B, A) -> B) -> bool`
+- `pub proof fn lemma_fold_right_permutation<A, B>(l1: Seq<A>, l2: Seq<A>, f: spec_fn(A, B) -> B, v: B) requires commutative_foldr(f), l1.to_multiset() == l2.to_multiset(), ensures l1.fold_right(f, v) == l2.fold_right(f, v), decreases l1.len(),`
+- `pub proof fn lemma_fold_left_permutation<A, B>(l1: Seq<A>, l2: Seq<A>, f: spec_fn(B, A) -> B, v: B) requires commutative_foldl(f), l1.to_multiset() == l2.to_multiset(), ensures l1.fold_left(v, f) == l2.fold_left(v, f),`
+- `pub broadcast proof fn lemma_seq_take_len<A>(s: Seq<A>, n: int) ensures 0 <= n <= s.len() ==> #[trigger] s[..n].len() == n,`
+- `pub broadcast proof fn lemma_seq_take_contains<A>(s: Seq<A>, n: int, x: A) requires 0 <= n <= s.len(), ensures #[trigger] s[..n].contains(x) <==> (exists|i: int| 0 <= i < n <= s.len() && #[trigger] s[i] == x),`
+- `pub broadcast proof fn lemma_seq_take_index<A>(s: Seq<A>, n: int, j: int) ensures 0 <= j < n <= s.len() ==> #[trigger] s[..n][j] == s[j],`
+- `pub broadcast proof fn lemma_seq_skip_len<A>(s: Seq<A>, n: int) ensures 0 <= n <= s.len() ==> #[trigger] s[n..].len() == s.len() - n,`
+- `pub broadcast proof fn lemma_seq_skip_contains<A>(s: Seq<A>, n: int, x: A) requires 0 <= n <= s.len(), ensures #[trigger] s[n..].contains(x) <==> (exists|i: int| 0 <= n <= i < s.len() && #[trigger] s[i] == x),`
+- `pub broadcast proof fn lemma_seq_skip_index<A>(s: Seq<A>, n: int, j: int) ensures 0 <= n && 0 <= j < (s.len() - n) ==> #[trigger] s[n..][j] == s[j + n],`
+- `pub broadcast proof fn lemma_seq_skip_index2<A>(s: Seq<A>, n: int, k: int) ensures 0 <= n <= k < s.len() ==> (#[trigger] s[n..])[k - n] == #[trigger] s[k],`
+- `pub broadcast proof fn lemma_seq_append_take_skip<A>(a: Seq<A>, b: Seq<A>, n: int) ensures #![trigger (a + b)[..n]] #![trigger (a + b)[n..]] n == a.len() ==> ((a + b)[..n] =~= a && (a + b)[n..] =~= b),`
+- `pub broadcast proof fn lemma_seq_take_update_commut1<A>(s: Seq<A>, i: int, v: A, n: int) ensures #![trigger s.update(i, v)[..n]] 0 <= i < n <= s.len() ==> #[trigger] s.update(i, v)[..n] =~= s[..n].update(i, v),`
+- `pub broadcast proof fn lemma_seq_take_update_commut2<A>(s: Seq<A>, i: int, v: A, n: int) ensures 0 <= n <= i < s.len() ==> #[trigger] s.update(i, v)[..n] =~= s[..n],`
+- `pub broadcast proof fn lemma_seq_skip_update_commut1<A>(s: Seq<A>, i: int, v: A, n: int) ensures 0 <= n <= i < s.len() ==> #[trigger] s.update(i, v)[n..] =~= s[n..].update(i - n, v),`
+- `pub broadcast proof fn lemma_seq_skip_update_commut2<A>(s: Seq<A>, i: int, v: A, n: int) ensures 0 <= i < n <= s.len() ==> #[trigger] s.update(i, v)[n..] =~= s[n..],`
+- `pub broadcast proof fn lemma_seq_skip_build_commut<A>(s: Seq<A>, v: A, n: int) ensures #![trigger s.push(v)[n..]] 0 <= n <= s.len() ==> s.push(v)[n..] =~= s[n..].push(v),`
+- `pub broadcast proof fn lemma_seq_skip_nothing<A>(s: Seq<A>, n: int) ensures n == 0 ==> #[trigger] s[n..] =~= s,`
+- `pub broadcast proof fn lemma_seq_take_nothing<A>(s: Seq<A>, n: int) ensures n == 0 ==> #[trigger] s[..n] =~= Seq::<A>::empty(),`
+- `pub broadcast proof fn lemma_seq_skip_of_skip<A>(s: Seq<A>, m: int, n: int) ensures (0 <= m && 0 <= n && m + n <= s.len()) ==> #[trigger] s[m..][n..] =~= s[m + n..],`
+- `pub open spec fn check_argument_is_seq<A>(s: Seq<A>) -> Seq<A>`
+- `pub broadcast group group_filter_ensures`
+- `pub broadcast group group_seq_lib_default`
+- `pub broadcast group group_to_multiset_ensures`
+- `pub broadcast group group_seq_properties`
+
+## vstd::array
+
+- `pub open spec fn array_view<T, const N: usize>(a: [T; N]) -> Seq<T>`
+- `pub broadcast proof fn lemma_array_index<T, const N: usize>(a: [T; N], i: int) requires 0 <= i < N, ensures #![trigger array_index(a, i)] a[i] == array_view(a)[i],`
+- `pub uninterp spec fn spec_array_as_slice<T, const N: usize>(ar: &[T; N]) -> (out: &[T]);`
+- `pub assume_specification< 'a, T, const N: usize, >[ <&'a [T; N] as core::iter::IntoIterator>::into_iter ](s: &'a [T; N]) -> (iter: core::slice::Iter< 'a, T, >) ensures IteratorSpec::remaining(&iter) == s@.as_ref(), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub assume_specification<T, const N: usize>[ <[T; N]>::as_slice ](ar: &[T; N]) -> (out: &[T]) ensures ar@ == out@, opens_invariants none no_unwind ;`
+- `pub uninterp spec fn spec_array_fill_for_copy_type<T: Copy, const N: usize>(t: T) -> (res: [T; N]);`
+- `pub uninterp spec fn spec_array_update<T, const N: usize>(array: [T; N], i: int, t: T) -> [T; N];`
+- `pub broadcast proof fn lemma_array_index_decreases<T, const N: usize>(a: &[T; N], i: int) requires 0 <= i < a@.len(), ensures #[trigger] (decreases_to!(a => a@[i])),`
+- `pub broadcast group group_array_axioms`
+
+## vstd::slice
+
+- `pub uninterp spec fn spec_slice_len<T>(slice: &[T]) -> usize;`
+- `pub assume_specification<T>[ <[T]>::len ](slice: &[T]) -> (len: usize) returns spec_slice_len(slice), opens_invariants none no_unwind ;`
+- `pub open spec fn spec_slice_is_empty<T>(slice: &[T]) -> bool`
+- `pub assume_specification<T>[ <[T]>::is_empty ](slice: &[T]) -> (b: bool) ensures b <==> slice@.len() == 0, opens_invariants none no_unwind ;`
+- `pub uninterp spec fn spec_slice_update<T>(slice: &[T], i: int, t: T) -> &[T];`
+- `pub uninterp spec fn spec_slice_index<T>(slice: &[T], i: int) -> T;`
+- `pub broadcast proof fn lemma_slice_index_decreases<T>(s: &[T], i: int) requires 0 <= i < s@.len(), ensures #[trigger] (decreases_to!(s => s@[i])),`
+- `pub broadcast group group_slice_axioms`
+
+## vstd::bytes
+
+- `pub assume_specification[ <u8>::from_le_bytes ](bytes: [u8; 1]) -> u8 returns bytes@[0], opens_invariants none no_unwind ;`
+- `pub closed spec fn spec_u16_to_le_bytes(x: u16) -> Seq<u8>`
+- `pub closed spec fn spec_u16_from_le_bytes(s: Seq<u8>) -> u16 recommends s.len() == 2,`
+- `pub proof fn lemma_auto_spec_u16_to_from_le_bytes() ensures forall|x: u16|`
+- `pub assume_specification[ <u16>::from_le_bytes ](bytes: [u8; 2]) -> u16 returns spec_u16_from_le_bytes(bytes@), opens_invariants none no_unwind ;`
+- `pub closed spec fn spec_u32_to_le_bytes(x: u32) -> Seq<u8>`
+- `pub closed spec fn spec_u32_from_le_bytes(s: Seq<u8>) -> u32 recommends s.len() == 4,`
+- `pub proof fn lemma_auto_spec_u32_to_from_le_bytes() ensures forall|x: u32|`
+- `pub assume_specification[ <u32>::from_le_bytes ](bytes: [u8; 4]) -> u32 returns spec_u32_from_le_bytes(bytes@), opens_invariants none no_unwind ;`
+- `pub closed spec fn spec_u64_to_le_bytes(x: u64) -> Seq<u8>`
+- `pub open spec fn spec_u64_to_le_bytes_open(x: u64) -> Seq<u8>`
+- `pub closed spec fn spec_u64_from_le_bytes(s: Seq<u8>) -> u64 recommends s.len() == 8,`
+- `pub proof fn lemma_auto_spec_u64_to_from_le_bytes() ensures forall|x: u64| #![trigger spec_u64_to_le_bytes(x)]`
+- `pub assume_specification[ <u64>::from_le_bytes ](bytes: [u8; 8]) -> u64 returns spec_u64_from_le_bytes(bytes@), opens_invariants none no_unwind ;`
+- `pub closed spec fn spec_u128_to_le_bytes(x: u128) -> Seq<u8>`
+- `pub closed spec fn spec_u128_from_le_bytes(s: Seq<u8>) -> u128 recommends s.len() == 16,`
+- `pub proof fn lemma_auto_spec_u128_to_from_le_bytes() ensures forall|x: u128|`
+
+## vstd::endian
+
+- `pub open spec fn base_upper_bound_excl<B: Base>(len: nat) -> int`
+- `pub uninterp spec fn endianness() -> Endian;`
+- `pub open spec fn in_bounds(s: Seq<int>) -> bool`
+- `pub open spec fn wf(self) -> bool`
+- `pub open spec fn new(endian: Endian, digits: Seq<int>) -> Self recommends Self::in_bounds(digits),`
+- `pub open spec fn new_default(digits: Seq<int>) -> Self recommends Self::in_bounds(digits),`
+- `pub open spec fn len(self) -> nat`
+- `pub open spec fn index(self, i: int) -> int recommends 0 <= i < self.digits.len(),`
+- `pub open spec fn spec_index(self, i: int) -> int recommends 0 <= i < self.digits.len(),`
+- `pub open spec fn first(self) -> nat recommends self.digits.len() > 0,`
+- `pub open spec fn last(self) -> nat recommends self.digits.len() > 0,`
+- `pub open spec fn least(self) -> nat recommends self.digits.len() > 0,`
+- `pub open spec fn most(self) -> nat recommends self.digits.len() > 0,`
+- `pub open spec fn skip(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn take(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn spec_index_range_from<N: Integer>(self, n: N) -> Self recommends 0 <= n as int <= self.digits.len(),`
+- `pub open spec fn spec_index_range_to<N: Integer>(self, n: N) -> Self recommends 0 <= n as int <= self.digits.len(),`
+- `pub open spec fn skip_least(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn skip_most(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn take_least(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn take_most(self, n: nat) -> Self recommends 0 <= n <= self.digits.len(),`
+- `pub open spec fn drop_first(self) -> Self recommends self.len() > 0,`
+- `pub open spec fn drop_last(self) -> Self recommends self.len() > 0,`
+- `pub open spec fn drop_least(self) -> Self recommends self.len() > 0,`
+- `pub open spec fn drop_most(self) -> Self recommends self.len() > 0,`
+- `pub open spec fn append(self, other: Self) -> Self recommends self.endian == other.endian,`
+- `pub open spec fn append_least(self, other: Self) -> Self recommends self.endian == other.endian,`
+- `pub open spec fn append_most(self, other: Self) -> Self recommends self.endian == other.endian,`
+- `pub open spec fn push_first(self, n: int) -> Self recommends n < B::base(),`
+- `pub open spec fn push_last(self, n: int) -> Self recommends n < B::base(),`
+- `pub open spec fn push_least(self, n: int) -> Self recommends n < B::base(),`
+- `pub open spec fn push_most(self, n: int) -> Self recommends n < B::base(),`
+- `pub open spec fn to_nat(self) -> nat decreases self.len(),`
+- `pub open spec fn from_nat(n: nat, len: nat) -> Self recommends n < base_upper_bound_excl::<B>(len), decreases len,`
+- `pub open spec fn to_nat_most(self) -> nat decreases self.len(),`
+- `pub open spec fn exp<BIG>() -> nat where BIG: BasePow2, B: CompatibleSmallerBaseFor<BIG>`
+- `pub open spec fn from_big<BIG>(n: EndianNat<BIG>) -> Self where BIG: BasePow2, B: CompatibleSmallerBaseFor<BIG>, decreases n.len(),`
+- `pub open spec fn to_big<BIG>(n: EndianNat<B>) -> EndianNat<BIG> where BIG: BasePow2, B: CompatibleSmallerBaseFor<BIG>, recommends n.len() % Self::exp() == 0, decreases n.len(), when n.len() % Self::exp() == 0 via Self::to_big_decreases`
+- `pub open spec fn to_big_from_digits<BIG, B>(n: Seq<B>) -> EndianNat<BIG> where BIG: BasePow2, B: CompatibleSmallerBaseFor<BIG> + Integer,`
+- `pub broadcast group group_endian_nat_axioms`
+
+## vstd::std_specs::vec
+
+- `pub uninterp spec fn spec_vec_len<T, A: Allocator>(v: &Vec<T, A>) -> usize;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::len ](vec: &Vec<T, A>) -> (len: usize) ensures len == spec_vec_len(vec), no_unwind ;`
+- `pub assume_specification<T>[ Vec::<T>::new ]() -> (v: Vec<T>) ensures v@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T>[ <Vec<T> as core::default::Default>::default ]() -> (v: Vec<T>) ensures v@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::new_in ](alloc: A) -> (v: Vec<T, A>) ensures v@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T>[ Vec::<T>::with_capacity ](capacity: usize) -> (v: Vec<T>) ensures v@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::with_capacity_in ](capacity: usize, alloc: A) -> (v: Vec<T, A>) ensures v@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::reserve ]( vec: &mut Vec<T, A>, additional: usize, ) ensures final(vec)@ == old(vec)@, ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::try_reserve ]( vec: &mut Vec<T, A>, additional: usize, ) -> (result: Result<(), TryReserveError>) ensures final(vec)@ == old(vec)@, ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::try_reserve_exact ]( vec: &mut Vec<T, A>, additional: usize, ) -> (result: Result<(), TryReserveError>) ensures final(vec)@ == old(vec)@, ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::push ](vec: &mut Vec<T, A>, value: T) ensures final(vec)@ == old(vec)@.push(value), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::pop ](vec: &mut Vec<T, A>) -> (value: Option<T>) ensures old(vec)@.len() > 0 ==> value == Some(old(vec)@[old(vec)@.len() - 1]) && final(vec)@ == old(vec)@[..old(vec)@.len() - 1], old(vec)@.len() == 0 ==> value == None::<T> && final(vec)@ == old(vec)@, ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::append ]( vec: &mut Vec<T, A>, other: &mut Vec<T, A>, ) ensures final(vec)@ == old(vec)@ + old(other)@, final(other)@ == Seq::<T>::empty(), ;`
+- `pub assume_specification<T: core::clone::Clone, A: Allocator>[ Vec::<T, A>::extend_from_slice ]( vec: &mut Vec<T, A>, other: &[T], ) ensures final(vec)@.len() == old(vec)@.len() + other@.len(), forall|i: int| #![trigger final(vec)@[i]] 0 <= i < final(vec)@.len() ==> if i < old(vec)@.len()`
+- `pub assume_specification<T, I: SliceIndex<[T]>, A: Allocator>[Vec::<T, A>::index]( vec: &Vec<T, A>, i: I, ) -> (r: &<Vec<T, A> as Index<I>>::Output) ensures exists|s: &[T]| #[trigger] s@ == vec@ && call_ensures(<I as SliceIndex<[T]>>::index, (i, s), r), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::swap_remove ]( vec: &mut Vec<T, A>, i: usize, ) -> (element: T) requires i < old(vec).len(), ensures element == old(vec)[i as int], final(vec)@ == old(vec)@.update(i as int, old(vec)@.last()).drop_last(), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::insert ]( vec: &mut Vec<T, A>, i: usize, element: T, ) requires i <= old(vec).len(), ensures final(vec)@ == old(vec)@.insert(i as int, element), ;`
+- `pub assume_specification<T, A: Allocator> [ <Vec<T, A>>::is_empty ]( v: &Vec<T, A>, ) -> (res: bool) ensures res <==> v@.len() == 0, opens_invariants none no_unwind ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::remove ]( vec: &mut Vec<T, A>, i: usize, ) -> (element: T) requires i < old(vec).len(), ensures element == old(vec)[i as int], final(vec)@ == old(vec)@.remove(i as int), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::clear ](vec: &mut Vec<T, A>) ensures final(vec).view() == Seq::<T>::empty(), ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::as_slice ](vec: &Vec<T, A>) -> (slice: &[T]) ensures slice@ == vec@, opens_invariants none no_unwind ;`
+- `pub assume_specification<T, A: Allocator>[ <Vec<T, A> as core::convert::AsRef<[T]>>::as_ref ]( vec: &Vec<T, A>, ) -> (slice: &[T]) ensures slice@ == vec@, opens_invariants none no_unwind ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::as_mut_slice ](vec: &mut Vec<T, A>) -> (slice: &mut [T]) ensures slice@ == old(vec)@, final(slice)@ == final(vec)@, opens_invariants none no_unwind ;`
+- `pub assume_specification<T, A: Allocator>[ <Vec<T, A> as core::ops::Deref>::deref ]( vec: &Vec<T, A>, ) -> (slice: &[T]) ensures slice@ == vec@, ;`
+- `pub assume_specification<T, A: Allocator>[ <Vec<T, A> as core::ops::DerefMut>::deref_mut ]( vec: &mut Vec<T, A>, ) -> (slice: &mut [T]) ensures slice@ == old(vec)@, final(slice)@ == final(vec)@, ;`
+- `pub assume_specification<T, A: Allocator + core::clone::Clone>[ Vec::<T, A>::split_off ]( vec: &mut Vec<T, A>, at: usize, ) -> (return_value: Vec<T, A>) requires at <= old(vec)@.len(), ensures final(vec)@ == old(vec)@[..at], return_value@ == old(vec)@[at..], ;`
+- `pub open spec fn vec_clone_trigger<T, A: Allocator>(v1: Vec<T, A>, v2: Vec<T, A>) -> bool`
+- `pub assume_specification<T: Clone, A: Allocator + Clone>[ <Vec<T, A> as Clone>::clone ]( vec: &Vec<T, A>, ) -> (res: Vec<T, A>) ensures res.len() == vec.len(), forall|i| #![all_triggers] 0 <= i < vec.len() ==> cloned::<T>(vec[i], res[i]), vec_clone_trigger(*vec, res), vec@ =~= res@ ==> vec@ == res@, ;`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::truncate ](vec: &mut Vec<T, A>, len: usize) ensures len <= old(vec).len() ==> final(vec)@ == old(vec)@[..len], len > old(vec).len() ==> final(vec)@ == old(vec)@, ;`
+- `pub assume_specification<T: Clone, A: Allocator>[ Vec::<T, A>::resize ]( vec: &mut Vec<T, A>, len: usize, value: T, ) ensures len <= old(vec).len() ==> final(vec)@ == old(vec)@[..len], len > old(vec).len() ==>`
+- `pub assume_specification<T: PartialEq<U>, U, A1: Allocator, A2: Allocator>[ <Vec<T, A1> as PartialEq<Vec<U, A2>>>::eq ]( x: &Vec<T, A1>, y: &Vec<U, A2>, ) -> bool ;`
+- `pub uninterp spec fn into_iter_elts<T, A: Allocator>(i: IntoIter<T, A>) -> Seq<T>;`
+- `pub assume_specification<T: Clone>[ alloc::vec::from_elem ](elem: T, n: usize) -> (v: Vec<T>) ensures v.len() == n, forall |i| 0 <= i < n ==> cloned(elem, #[trigger] v@[i]);`
+- `pub assume_specification<T, A: Allocator>[ Vec::<T, A>::into_iter ](vec: Vec<T, A>) -> (iter: <Vec< T, A, > as core::iter::IntoIterator>::IntoIter) ensures IteratorSpec::remaining(&iter) == vec@, IteratorSpec::remaining(&iter).len() == vec.len(), into_iter_elts(iter) == IteratorSpec::remaining(&iter), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub assume_specification<'a, T, A: Allocator> [<&'a Vec<T, A> as core::iter::IntoIterator>::into_iter] (vec: &'a Vec<T, A>) -> (iter: <&'a Vec<T, A> as core::iter::IntoIterator>::IntoIter) ensures IteratorSpec::remaining(&iter) == vec@.as_ref(), IteratorSpec::remaining(&iter).len() == vec.len(), super::slice::into_iter_elts(iter) == IteratorSpec::remaining(&iter).unref(), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub broadcast proof fn lemma_vec_obeys_eq_spec<T: PartialEq>() requires super::super::laws_eq::obeys_eq::<T>(), ensures #[trigger] super::super::laws_eq::obeys_eq::<Vec<T>>(),`
+- `pub broadcast proof fn lemma_vec_obeys_view_eq<T: PartialEq + View>() requires super::super::laws_eq::obeys_concrete_eq::<T>(), ensures #[trigger] super::super::laws_eq::obeys_view_eq::<Vec<T>>(),`
+- `pub broadcast proof fn lemma_vec_obeys_deep_eq<T: PartialEq + DeepView>() requires super::super::laws_eq::obeys_deep_eq::<T>(), ensures #[trigger] super::super::laws_eq::obeys_deep_eq::<Vec<T>>(),`
+- `pub broadcast group group_vec_axioms`
+
+## vstd::std_specs::slice
+
+- `pub assume_specification<T>[ <usize as SliceIndex<[T]>>::get ](i: usize, slice: &[T]) -> Option<&T>;`
+- `pub assume_specification<T>[ <usize as SliceIndex<[T]>>::index ](i: usize, slice: &[T]) -> &T ;`
+- `pub assume_specification<T>[ <usize as SliceIndex<[T]>>::get_mut ](i: usize, slice: &mut [T]) -> Option<&mut T>;`
+- `pub assume_specification<T>[ <usize as SliceIndex<[T]>>::index_mut ](i: usize, slice: &mut [T]) -> (output: &mut T) ;`
+- `pub open spec fn generic_slice_in_bounds<R: RangeBoundsSpec<usize>, T>( range: &R, s: Seq<T> ) -> bool`
+- `pub open spec fn generic_slice_index_postcondition<R: RangeBoundsSpec<usize>, T>( range: &R, slice: Seq<T>, r: Seq<T>, ) -> bool`
+- `pub open spec fn generic_slice_index_mut_postcondition<R: RangeBoundsSpec<usize>, T>( range: &R, old_slice: Seq<T>, final_slice: Seq<T>, immediate_output: Seq<T>, final_output: Seq<T>, ) -> bool`
+- `pub assume_specification<T>[ <Range<usize> as SliceIndex<[T]>>::get ](i: Range<usize>, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <Range<usize> as SliceIndex<[T]>>::index ](i: Range<usize>, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <Range<usize> as SliceIndex<[T]>>::get_mut ](i: Range<usize>, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <Range<usize> as SliceIndex<[T]>>::index_mut ](i: Range<usize>, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub assume_specification<T>[ <RangeTo<usize> as SliceIndex<[T]>>::get ](i: RangeTo<usize>, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <RangeTo<usize> as SliceIndex<[T]>>::index ](i: RangeTo<usize>, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <RangeTo<usize> as SliceIndex<[T]>>::get_mut ](i: RangeTo<usize>, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <RangeTo<usize> as SliceIndex<[T]>>::index_mut ](i: RangeTo<usize>, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub assume_specification<T>[ <RangeFrom<usize> as SliceIndex<[T]>>::get ](i: RangeFrom<usize>, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <RangeFrom<usize> as SliceIndex<[T]>>::index ](i: RangeFrom<usize>, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <RangeFrom<usize> as SliceIndex<[T]>>::get_mut ](i: RangeFrom<usize>, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <RangeFrom<usize> as SliceIndex<[T]>>::index_mut ](i: RangeFrom<usize>, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub assume_specification<T>[ <RangeToInclusive<usize> as SliceIndex<[T]>>::get ](i: RangeToInclusive<usize>, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <RangeToInclusive<usize> as SliceIndex<[T]>>::index ](i: RangeToInclusive<usize>, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <RangeToInclusive<usize> as SliceIndex<[T]>>::get_mut ](i: RangeToInclusive<usize>, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <RangeToInclusive<usize> as SliceIndex<[T]>>::index_mut ](i: RangeToInclusive<usize>, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub assume_specification<T>[ <RangeFull as SliceIndex<[T]>>::get ](i: RangeFull, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <RangeFull as SliceIndex<[T]>>::index ](i: RangeFull, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <RangeFull as SliceIndex<[T]>>::get_mut ](i: RangeFull, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <RangeFull as SliceIndex<[T]>>::index_mut ](i: RangeFull, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub uninterp spec fn spec_range_inclusive_unspecified_slice_in_bounds<T>( range: &RangeInclusive<usize>, slice: &[T], ) -> bool;`
+- `pub assume_specification<T>[ <RangeInclusive<usize> as SliceIndex<[T]>>::get ](i: RangeInclusive<usize>, slice: &[T]) -> Option<&[T]>;`
+- `pub assume_specification<T>[ <RangeInclusive<usize> as SliceIndex<[T]>>::index ](i: RangeInclusive<usize>, slice: &[T]) -> (r: &[T]) ;`
+- `pub assume_specification<T>[ <RangeInclusive<usize> as SliceIndex<[T]>>::get_mut ](i: RangeInclusive<usize>, slice: &mut [T]) -> Option<&mut [T]>;`
+- `pub assume_specification<T>[ <RangeInclusive<usize> as SliceIndex<[T]>>::index_mut ](i: RangeInclusive<usize>, slice: &mut [T]) -> (r: &mut [T]) ;`
+- `pub open spec fn spec_slice_starts_with<T: PartialEq>(slice: &[T], needle: &[T]) -> bool`
+- `pub assume_specification<T: PartialEq>[ <[T]>::starts_with ]( slice: &[T], needle: &[T], ) -> (result: bool) ensures needle@.len() > slice@.len() ==> !result, <T as super::cmp::PartialEqSpec<T>>::obeys_eq_spec() ==> (result == spec_slice_starts_with( slice, needle, )), ;`
+- `pub open spec fn spec_slice_ends_with<T: PartialEq>(slice: &[T], needle: &[T]) -> bool`
+- `pub assume_specification<T: PartialEq>[ <[T]>::ends_with ]( slice: &[T], needle: &[T], ) -> (result: bool) ensures needle@.len() > slice@.len() ==> !result, <T as super::cmp::PartialEqSpec<T>>::obeys_eq_spec() ==> (result == spec_slice_ends_with( slice, needle, )), ;`
+- `pub assume_specification<T, I>[ <[T]>::get::<I> ](slice: &[T], i: I) -> (b: Option< &<I as SliceIndex<[T]>>::Output, >) where I: SliceIndex<[T]> ensures call_ensures(<I as SliceIndex<[T]>>::get, (i, slice), b), ;`
+- `pub assume_specification<T, I>[ <[T]>::get_mut::<I> ](slice: &mut [T], i: I) -> (b: Option< &mut <I as SliceIndex<[T]>>::Output, >) where I: SliceIndex<[T]> ensures call_ensures(<I as SliceIndex<[T]>>::get_mut, (i, slice), b), ;`
+- `pub assume_specification<T, I: SliceIndex<[T]>>[ <[T] as Index<I>>::index ]( slice: &[T], index: I, ) -> (output: &<I as SliceIndex<[T]>>::Output) ensures call_ensures(<I as SliceIndex<[T]>>::index, (index, slice), output), ;`
+- `pub assume_specification<T, I: SliceIndex<[T]>>[ <[T] as IndexMut<I>>::index_mut ]( slice: &mut [T], index: I, ) -> (output: &mut <I as SliceIndex<[T]>>::Output) ensures call_ensures(<I as SliceIndex<[T]>>::index_mut, (index, slice), output), ;`
+- `pub assume_specification<T, I>[ <[T]>::get_unchecked::<I> ]( slice: &[T], index: I, ) -> (output: &<I as SliceIndex<[T]>>::Output) where I: SliceIndex<[T]> requires index.in_bounds(slice), ensures index.index_postcondition(slice, output), ;`
+- `pub assume_specification<T, I>[ <[T]>::get_unchecked_mut::<I> ]( slice: &mut [T], index: I, ) -> (output: &mut <I as SliceIndex<[T]>>::Output) where I: SliceIndex<[T]> requires index.in_bounds(&*old(slice)), ensures index.index_mut_postcondition(&*old(slice), &*final(slice), output, &*final(output)), ;`
+- `pub assume_specification<T, I, const N: usize>[ <[T; N]>::index ](array: &[T; N], index: I) -> (output: &<[T; N] as Index<I>>::Output) where [T]: Index<I>, ensures call_ensures(<[T]>::index, (array, index), output), ;`
+- `pub assume_specification<T, I, const N: usize>[ <[T; N]>::index_mut ](array: &mut [T; N], index: I) -> (output: &mut <[T; N] as Index<I>>::Output) where [T]: IndexMut<I>, ensures exists|slice: &mut [T]|`
+- `pub assume_specification[ core::hint::unreachable_unchecked ]() -> ! requires false, ;`
+- `pub assume_specification<T: PartialEq<U>, U>[ <[T] as PartialEq<[U]>>::eq ]( left: &[T], right: &[U], ) -> bool ;`
+- `pub open spec fn spec_slice_contains<T: PartialEq<T>>(slice: &[T], value: &T) -> bool`
+- `pub assume_specification<T>[ <[T]>::contains ] (slice: &[T], value: &T) -> (result: bool) where T: PartialEq<T>, ensures <T as super::cmp::PartialEqSpec<T>>::obeys_eq_spec() ==> result == spec_slice_contains(slice, value), ;`
+- `pub assume_specification<T>[ <[T]>::reverse ](slice: &mut [T]) ensures final(slice)@ == old(slice)@.reverse(), ;`
+- `pub assume_specification<T>[ <[T]>::swap ](slice: &mut [T], a: usize, b: usize) requires a < old(slice)@.len(), b < old(slice)@.len(), ensures final(slice)@ == old(slice)@.update(a as int, old(slice)@[b as int]).update(b as int, old(slice)@[a as int]), no_unwind ;`
+- `pub assume_specification<T>[ <[T]>::rotate_left ](slice: &mut [T], mid: usize) requires mid <= old(slice)@.len(), ensures final(slice)@ == old(slice)@[mid as int..] + old(slice)@[..mid as int], no_unwind ;`
+- `pub assume_specification<T>[ <[T]>::rotate_right ](slice: &mut [T], k: usize) requires k <= old(slice)@.len(), ensures final(slice)@ == old(slice)@[old(slice)@.len() - k..] + old(slice)@[..old(slice)@.len() - k], no_unwind ;`
+- `pub uninterp spec fn into_iter_elts<'a, T: 'a>(i: Iter<'a, T>) -> Seq<T>;`
+- `pub assume_specification<'a, T>[ <[T]>::iter ](s: &'a [T]) -> (iter: Iter<'a, T>) ensures IteratorSpec::remaining(&iter) == s@.as_ref(), IteratorSpec::remaining(&iter).len() == s.len(), into_iter_elts(iter) == IteratorSpec::remaining(&iter).unref(), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub assume_specification<'a, T> [<&'a [T] as core::iter::IntoIterator>::into_iter] (s: &'a [T]) -> (iter: Iter<'a, T>) ensures IteratorSpec::remaining(&iter) == s@.as_ref(), IteratorSpec::remaining(&iter).len() == s.len(), into_iter_elts(iter) == IteratorSpec::remaining(&iter).unref(), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub assume_specification<'a, T>[ <[T]>::iter_mut ](slice: &'a mut [T]) -> (iter: IterMut<'a, T>) ensures IteratorSpec::remaining(&iter).len() == old(slice)@.len() == final(slice)@.len(), IteratorSpec::remaining(&iter).len() == old(slice).len(), forall|i: int| #![trigger IteratorSpec::remaining(&iter)[i]] 0 <= i < old(slice)@.len() ==> *(IteratorSpec::remaining(&iter)[i]) == old(slice)@[i], forall|i: int| #![trigger I …`
+- `pub assume_specification<T> [ <[T]>::first ](slice: &[T]) -> (res: Option<&T>) ensures slice.len() == 0 ==> res.is_none(), slice.len() != 0 ==> res.is_some() && res.unwrap() == slice[0] no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::last ](slice: &[T]) -> (res: Option<&T>) ensures slice.len() == 0 ==> res.is_none(), slice.len() != 0 ==> res.is_some() && res.unwrap() == slice@.last() no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::first_mut ](slice: &mut [T]) -> (res: Option<&mut T>) ensures old(slice).len() == 0 ==> res.is_none() && final(slice)@ == seq![], old(slice).len() != 0 ==> res.is_some() && *res.unwrap() == old(slice)[0] && final(slice)@ == old(slice)@.update(0, *final(res.unwrap())) no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::last_mut ](slice: &mut [T]) -> (res: Option<&mut T>) ensures old(slice).len() == 0 ==> res.is_none() && final(slice)@ == seq![], old(slice).len() != 0 ==> res.is_some() && *res.unwrap() == old(slice)@.last() && final(slice)@ == old(slice)@.update(old(slice).len() - 1, *final(res.unwrap())) no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_at ](slice: &[T], mid: usize) -> (ret: (&[T], &[T])) requires 0 <= mid <= slice.len(), ensures ret.0@ == slice@[..mid], ret.1@ == slice@[mid..], no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_at_mut ](slice: &mut [T], mid: usize) -> (ret: (&mut [T], &mut [T])) requires 0 <= mid <= slice.len(), ensures ret.0@ == old(slice)@[..mid], ret.1@ == old(slice)@[mid..], final(slice)@ == final(ret.0)@ + final(ret.1)@, no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_at_checked ](slice: &[T], mid: usize) -> (ret: Option<(&[T], &[T])>) ensures mid <= slice.len() ==> (ret matches Some((a, b)) && a@ == slice@[..mid] && b@ == slice@[mid..]), mid > slice.len() ==> ret is None, no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_at_unchecked ](slice: &[T], mid: usize) -> (ret: (&[T], &[T])) requires 0 <= mid <= slice.len(), ensures ret.0@ == slice@[..mid], ret.1@ == slice@[mid..], no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_at_mut_unchecked ](slice: &mut [T], mid: usize) -> (ret: (&mut [T], &mut [T])) requires 0 <= mid <= slice.len(), ensures ret.0@ == old(slice)@[..mid], ret.1@ == old(slice)@[mid..], final(slice)@ == final(ret.0)@ + final(ret.1)@, no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_first ](slice: &[T]) -> (ret: Option<(&T, &[T])>) ensures slice.len() == 0 ==> ret.is_none(), slice.len() > 0 ==> (ret matches Some((a, b)) && a == slice[0] && b@ == slice@[1..]) no_unwind ;`
+- `pub assume_specification<T> [ <[T]>::split_first_mut ](slice: &mut [T]) -> (ret: Option<(&mut T, &mut [T])>) ensures old(slice).len() == 0 ==> ret.is_none() && final(slice)@ == seq![], old(slice).len() > 0 ==> (ret matches Some((a, b)) && *a == old(slice)[0] && b@ == old(slice)@[1..] && b@.len() == final(b)@.len() && final(slice)@ == seq![*final(a)] + final(b)@ ) no_unwind ;`
+- `pub assume_specification<T: Copy>[ <[T]>::copy_from_slice ](dst: &mut [T], src: &[T]) requires old(dst)@.len() == src@.len(), ensures final(dst)@ == src@, ;`
+- `pub open spec fn copy_within_result<T>( old_slice: Seq<T>, src_start: int, src_end: int, dest: int, ) -> Seq<T>`
+- `pub assume_specification<T: Copy, R: core::ops::RangeBounds<usize>>[ <[T]>::copy_within::<R> ]( slice: &mut [T], src: R, dest: usize, ) requires slice_range_valid(&src, old(slice)@.len()), (dest as int) + (slice_range_end(&src, old(slice)@.len()) - slice_range_start(&src)) <= old(slice)@.len(), ensures final(slice)@ == copy_within_result( old(slice)@, slice_range_start(&src), slice_range_end(&src, old(slice)@.len()),`
+- `pub uninterp spec fn after_chunks_elts<'a, T: 'a>(i: Chunks<'a, T>) -> Seq<&'a [T]>;`
+- `pub assume_specification<'a, T>[ <[T]>::chunks ](s: &'a [T], chunk_size: usize) -> (iter: Chunks< 'a, T, >) requires chunk_size > 0, ensures IteratorSpec::remaining(&iter) == after_chunks_elts(iter), IteratorSpec::remaining(&iter).len() == (s@.len() + chunk_size as int - 1) / ( chunk_size as int), IteratorSpec::remaining(&iter).len() <= s.len(),`
+- `pub open spec fn cmp_le<T: Ord>(a: T, b: T) -> bool`
+- `pub open spec fn sorted_by_le<T>(s: Seq<T>, le: spec_fn(T, T) -> bool) -> bool`
+- `pub open spec fn compare_le<T, F: FnMut(&T, &T) -> Ordering>(compare: F, a: T, b: T) -> bool`
+- `pub open spec fn key_le<T, K: Ord, F: FnMut(&T) -> K>(f: F, a: T, b: T) -> bool`
+- `pub open spec fn cmp_fn_total_on<T, F: FnMut(&T, &T) -> Ordering>(compare: F, s: Seq<T>) -> bool`
+- `pub open spec fn key_fn_deterministic_on<T, K, F: FnMut(&T) -> K>(f: F, s: Seq<T>) -> bool`
+- `pub assume_specification<T: Ord>[ <[T]>::sort ](s: &mut [T]) requires super::super::laws_cmp::obeys_cmp::<T>(), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), <T as OrdSpec>::obeys_cmp_spec() ==> sorted_by_le(final(s)@, |a: T, b: T| cmp_le(a, b)), ;`
+- `pub assume_specification<T: Ord>[ <[T]>::sort_unstable ](s: &mut [T]) requires super::super::laws_cmp::obeys_cmp::<T>(), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), <T as OrdSpec>::obeys_cmp_spec() ==> sorted_by_le(final(s)@, |a: T, b: T| cmp_le(a, b)), ;`
+- `pub assume_specification<T, F: FnMut(&T, &T) -> Ordering>[ <[T]>::sort_by::<F> ](s: &mut [T], compare: F) requires forall |i: int, j: int| 0 <= i < old(s)@.len() && 0 <= j < old(s)@.len() ==> call_requires(compare, (#[trigger] &old(s)@[i], #[trigger] &old(s)@[j])), cmp_fn_total_on(compare, old(s)@), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), sorted_by_le(final(s)@, |a: …`
+- `pub assume_specification<T, F: FnMut(&T, &T) -> Ordering>[ <[T]>::sort_unstable_by::<F> ](s: &mut [T], compare: F) requires forall |i: int, j: int| 0 <= i < old(s)@.len() && 0 <= j < old(s)@.len() ==> call_requires(compare, (#[trigger] &old(s)@[i], #[trigger] &old(s)@[j])), cmp_fn_total_on(compare, old(s)@), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), sorted_by_le(final …`
+- `pub assume_specification<T, K: Ord, F: FnMut(&T) -> K>[ <[T]>::sort_by_key::<K, F> ](s: &mut [T], f: F) requires forall |i: int| 0 <= i < old(s)@.len() ==> call_requires(f, (#[trigger] &old(s)@[i],)), super::super::laws_cmp::obeys_cmp::<K>(), key_fn_deterministic_on(f, old(s)@), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), <K as OrdSpec>::obeys_cmp_spec() ==> sorted_by_l …`
+- `pub assume_specification<T, K: Ord, F: FnMut(&T) -> K>[ <[T]>::sort_unstable_by_key::<K, F> ](s: &mut [T], f: F) requires forall |i: int| 0 <= i < old(s)@.len() ==> call_requires(f, (#[trigger] &old(s)@[i],)), super::super::laws_cmp::obeys_cmp::<K>(), key_fn_deterministic_on(f, old(s)@), ensures final(s)@.len() == old(s)@.len(), final(s)@.to_multiset() == old(s)@.to_multiset(), <K as OrdSpec>::obeys_cmp_spec() ==> so …`
+
+## vstd::std_specs::core
+
+- `pub assume_specification<T>[ core::mem::swap::<T> ](a: &mut T, b: &mut T) ensures *final(a) == *old(b), *final(b) == *old(a), opens_invariants none no_unwind ;`
+- `pub assume_specification[ core::intrinsics::likely ](b: bool) -> (c: bool) ensures c == b, ;`
+- `pub assume_specification[ core::intrinsics::unlikely ](b: bool) -> (c: bool) ensures c == b, ;`
+- `pub assume_specification[ core::intrinsics::unreachable ]() -> ! requires false, ;`
+- `pub assume_specification<T, F: FnOnce() -> T>[ bool::then ](b: bool, f: F) -> (ret: Option<T>) requires b ==> f.requires(()), ensures if b`
+- `pub assume_specification<T> [core::hint::must_use] (value: T) -> (ret: T) ensures ret == value, ;`
+- `pub assume_specification [core::panicking::panic] (s: &'static str) -> ! requires false, ;`
+- `pub assume_specification [core::panicking::panic_fmt] (s: core::fmt::Arguments<'_>) -> ! requires false, ;`
+- `pub assume_specification<T, U>[ core::panicking::assert_failed::<T, U> ]( kind: core::panicking::AssertKind, left: &T, right: &U, args: Option<core::fmt::Arguments<'_>>, ) -> ! where T: core::fmt::Debug + ?Sized, U: core::fmt::Debug + ?Sized, requires false, ;`
+
+## vstd::std_specs::option
+
+- `pub open spec fn is_some<T>(option: &Option<T>) -> bool`
+- `pub assume_specification<T>[ Option::<T>::is_some ](option: &Option<T>) -> (b: bool) ensures b == is_some(option), no_unwind ;`
+- `pub open spec fn is_none<T>(option: &Option<T>) -> bool`
+- `pub assume_specification<T>[ Option::<T>::is_none ](option: &Option<T>) -> (b: bool) ensures b == is_none(option), no_unwind ;`
+- `pub assume_specification<T>[ Option::<T>::as_ref ](option: &Option<T>) -> (a: Option<&T>) ensures a is Some <==> option is Some, a is Some ==> option->0 == a->0, no_unwind ;`
+- `pub open spec fn spec_unwrap<T>(option: Option<T>) -> T recommends option is Some,`
+- `pub assume_specification<T>[ Option::<T>::unwrap ](option: Option<T>) -> (t: T) requires option is Some, ensures t == spec_unwrap(option), ;`
+- `pub open spec fn spec_unwrap_or<T>(option: Option<T>, default: T) -> T`
+- `pub assume_specification<T>[ Option::<T>::unwrap_or ](option: Option<T>, default: T) -> (t: T) ensures t == spec_unwrap_or(option, default), no_unwind ;`
+- `pub open spec fn spec_expect<T>(option: Option<T>, msg: &str) -> T recommends option is Some,`
+- `pub assume_specification<T>[ Option::<T>::expect ](option: Option<T>, msg: &str) -> (t: T) requires option is Some, ensures t == spec_expect(option, msg), ;`
+- `pub assume_specification<T>[ Option::<T>::take ](option: &mut Option<T>) -> (t: Option<T>) ensures t == *old(option), *final(option) is None, no_unwind ;`
+- `pub assume_specification<T, U, F: FnOnce(T) -> U>[ Option::<T>::map ](a: Option<T>, f: F) -> (ret: Option<U>) requires a.is_some() ==> f.requires((a.unwrap(),)), ensures ret.is_some() == a.is_some(), ret.is_some() ==> f.ensures((a.unwrap(),), ret.unwrap()), ;`
+- `pub assume_specification<'a, T: Clone>[ Option::<&'a T>::cloned ](opt: Option<&'a T>) -> (res: Option<T>) ensures opt.is_none() ==> res.is_none(), opt.is_some() ==> res.is_some() && cloned::<T>(*opt.unwrap(), res.unwrap()), ;`
+- `pub assume_specification<'a, T: Copy>[ Option::<&'a T>::copied ](opt: Option<&'a T>) -> (res: Option<T>) ensures res == match opt`
+- `pub assume_specification<T, U, F: FnOnce(T) -> Option<U>>[ Option::<T>::and_then ]( option: Option<T>, f: F, ) -> (res: Option<U>) requires option.is_some() ==> f.requires((option.unwrap(),)), ensures option.is_none() ==> res.is_none(), option.is_some() ==> f.ensures((option.unwrap(),), res), ;`
+- `pub assume_specification<T, E, F: FnOnce() -> E>[ Option::<T>::ok_or_else ]( option: Option<T>, err: F, ) -> (res: Result<T, E>) requires option.is_none() ==> err.requires(()), ensures option.is_some() ==> res == Ok::<T, E>(option.unwrap()), option.is_none() ==>`
+- `pub assume_specification<T: core::default::Default>[ Option::<T>::unwrap_or_default ]( option: Option<T>, ) -> (res: T) ensures option.is_some() ==> res == option.unwrap(), option.is_none() ==> T::default.ensures((), res), ;`
+- `pub assume_specification<T, F: FnOnce() -> T>[ Option::<T>::unwrap_or_else ]( option: Option<T>, f: F, ) -> (res: T) requires option.is_none() ==> f.requires(()), ensures option.is_some() ==> res == option.unwrap(), option.is_none() ==> f.ensures((), res), ;`
+- `pub assume_specification<T: Clone>[ <Option<T> as Clone>::clone ](opt: &Option<T>) -> (res: Option< T, >) ensures opt.is_none() ==> res.is_none(), opt.is_some() ==> res.is_some() && cloned::<T>(opt.unwrap(), res.unwrap()), ;`
+- `pub assume_specification<T: PartialEq>[ <Option<T> as PartialEq>::eq ]( x: &Option<T>, y: &Option<T>, ) -> bool ;`
+- `pub assume_specification<T: PartialOrd>[ <Option<T> as PartialOrd>::partial_cmp ]( x: &Option<T>, y: &Option<T>, ) -> Option<core::cmp::Ordering> ;`
+- `pub assume_specification<T: Ord>[ <Option<T> as Ord>::cmp ]( x: &Option<T>, y: &Option<T>, ) -> core::cmp::Ordering ;`
+- `pub open spec fn spec_ok_or<T, E>(option: Option<T>, err: E) -> Result<T, E>`
+- `pub assume_specification<T, E>[ Option::ok_or ](option: Option<T>, err: E) -> (res: Result<T, E>) ensures res == spec_ok_or(option, err), ;`
+- `pub assume_specification<T>[ Option::as_mut ](option: &mut Option<T>) -> (res: Option<&mut T>) ensures (match *old(option)`
+- `pub assume_specification<T>[ Option::as_slice ](option: &Option<T>) -> (res: &[T]) ensures res@ == (match *option`
+- `pub assume_specification<T>[ Option::as_mut_slice ](option: &mut Option<T>) -> (res: &mut [T]) ensures res@ == (match *old(option)`
+- `pub assume_specification<T>[ Option::insert ](option: &mut Option<T>, value: T) -> (res: &mut T) ensures *res == value, *final(option) == Some(*final(res)), ;`
+- `pub assume_specification<T>[ Option::get_or_insert ](option: &mut Option<T>, value: T) -> (res: &mut T) ensures *res == (match *old(option)`
+
+## vstd::std_specs::result
+
+- `pub open spec fn is_ok<T, E>(result: &Result<T, E>) -> bool`
+- `pub assume_specification<T, E>[ Result::<T, E>::is_ok ](r: &Result<T, E>) -> (b: bool) ensures b == is_ok(r), no_unwind ;`
+- `pub open spec fn is_err<T, E>(result: &Result<T, E>) -> bool`
+- `pub assume_specification<T, E>[ Result::<T, E>::is_err ](r: &Result<T, E>) -> (b: bool) ensures b == is_err(r), no_unwind ;`
+- `pub assume_specification<T, E>[ Result::<T, E>::as_ref ](result: &Result<T, E>) -> (r: Result< &T, &E, >) ensures r is Ok <==> result is Ok, r is Ok ==> result->Ok_0 == r->Ok_0, r is Err <==> result is Err, r is Err ==> result->Err_0 == r->Err_0, no_unwind ;`
+- `pub open spec fn spec_unwrap<T, E: core::fmt::Debug>(result: Result<T, E>) -> T recommends result is Ok,`
+- `pub assume_specification<T, E: core::fmt::Debug>[ Result::<T, E>::unwrap ]( result: Result<T, E>, ) -> (t: T) requires result is Ok, ensures t == result->Ok_0, ;`
+- `pub open spec fn spec_unwrap_err<T: core::fmt::Debug, E>(result: Result<T, E>) -> E recommends result is Err,`
+- `pub assume_specification<T: core::fmt::Debug, E>[ Result::<T, E>::unwrap_err ]( result: Result<T, E>, ) -> (e: E) requires result is Err, ensures e == result->Err_0, ;`
+- `pub assume_specification<T, E>[ Result::<T, E>::unwrap_unchecked ](result: Result<T, E>) -> T requires result is Ok, returns result->Ok_0, ;`
+- `pub assume_specification<T, E>[ Result::<T, E>::unwrap_err_unchecked ](result: Result<T, E>) -> E requires result is Err, returns result->Err_0, ;`
+- `pub open spec fn spec_expect<T, E: core::fmt::Debug>(result: Result<T, E>, msg: &str) -> T recommends result is Ok,`
+- `pub assume_specification<T, E: core::fmt::Debug>[ Result::<T, E>::expect ]( result: Result<T, E>, msg: &str, ) -> (t: T) requires result is Ok, ensures t == result->Ok_0, ;`
+- `pub open spec fn spec_expect_err<T: core::fmt::Debug, E>(result: Result<T, E>, msg: &str) -> E recommends result is Err,`
+- `pub assume_specification<T: core::fmt::Debug, E>[ Result::<T, E>::expect_err ]( result: Result<T, E>, msg: &str, ) -> E requires result is Err, returns result->Err_0, ;`
+- `pub assume_specification<T, E, U, F: FnOnce(T) -> U>[ Result::<T, E>::map ]( result: Result<T, E>, op: F, ) -> (mapped_result: Result<U, E>) requires result.is_ok() ==> op.requires((result->Ok_0,)), ensures result.is_ok() ==> mapped_result.is_ok() && op.ensures( (result->Ok_0,), mapped_result->Ok_0, ), result.is_err() ==> mapped_result == Result::<U, E>::Err(result->Err_0), ;`
+- `pub assume_specification<T, E, F, O: FnOnce(E) -> F>[Result::<T, E>::map_err](result: Result<T, E>, op: O) -> (mapped_result: Result<T, F>) requires result.is_err() ==> op.requires((result->Err_0,)), ensures result.is_err() ==> mapped_result.is_err() && op.ensures( (result->Err_0,), mapped_result->Err_0, ), result.is_ok() ==> mapped_result == Result::<T, F>::Ok(result->Ok_0);`
+- `pub assume_specification<T, E, U, F: FnOnce(T) -> U>[ Result::<T, E>::map_or ]( result: Result<T, E>, default: U, f: F, ) -> (res: U) requires result is Ok ==> f.requires((result->Ok_0,)), ensures result is Ok ==> f.ensures((result->Ok_0,), res), result is Err ==> res == default, ;`
+- `pub assume_specification<T, E, U, D: FnOnce(E) -> U, F: FnOnce(T) -> U>[ Result::< T, E, >::map_or_else ](result: Result<T, E>, default: D, f: F) -> (res: U) requires result is Err ==> default.requires((result->Err_0,)), result is Ok ==> f.requires((result->Ok_0,)), ensures result is Err ==> default.ensures((result->Err_0,), res), result is Ok ==> f.ensures((result->Ok_0,), res), ;`
+- `pub assume_specification<T, E, F: FnOnce(T) -> bool>[ Result::<T, E>::is_ok_and ]( result: Result<T, E>, f: F, ) -> (res: bool) requires result is Ok ==> f.requires((result->Ok_0,)), ensures result is Err ==> !res, result is Ok ==> f.ensures((result->Ok_0,), res), ;`
+- `pub assume_specification<T, E, F: FnOnce(E) -> bool>[ Result::<T, E>::is_err_and ]( result: Result<T, E>, f: F, ) -> (res: bool) requires result is Err ==> f.requires((result->Err_0,)), ensures result is Ok ==> !res, result is Err ==> f.ensures((result->Err_0,), res), ;`
+- `pub assume_specification<T, E, F: FnOnce(&T)>[ Result::<T, E>::inspect ]( result: Result<T, E>, f: F, ) -> (res: Result<T, E>) requires result is Ok ==> f.requires((&result->Ok_0,)), ensures res == result, result is Ok ==> f.ensures((&result->Ok_0,), ()), ;`
+- `pub assume_specification<T, E, F: FnOnce(&E)>[ Result::<T, E>::inspect_err ]( result: Result<T, E>, f: F, ) -> (res: Result<T, E>) requires result is Err ==> f.requires((&result->Err_0,)), ensures res == result, result is Err ==> f.ensures((&result->Err_0,), ()), ;`
+- `pub assume_specification<T, E, U>[ Result::<T, E>::and ]( result: Result<T, E>, next: Result<U, E>, ) -> Result<U, E> returns match result`
+- `pub assume_specification<T, E, U, F: FnOnce(T) -> Result<U, E>>[ Result::<T, E>::and_then ]( result: Result<T, E>, op: F, ) -> (res: Result<U, E>) requires result is Ok ==> op.requires((result->Ok_0,)), ensures result is Ok ==> op.ensures((result->Ok_0,), res), result is Err ==> res == Err(result->Err_0), ;`
+- `pub assume_specification<T, E, F>[ Result::<T, E>::or ]( result: Result<T, E>, next: Result<T, F>, ) -> Result<T, F> returns match result`
+- `pub assume_specification<T, E, F, O: FnOnce(E) -> Result<T, F>>[ Result::<T, E>::or_else ]( result: Result<T, E>, op: O, ) -> (res: Result<T, F>) requires result is Err ==> op.requires((result->Err_0,)), ensures result is Ok ==> res == Ok(result->Ok_0), result is Err ==> op.ensures((result->Err_0,), res), ;`
+- `pub assume_specification<T, E>[ Result::<T, E>::unwrap_or ](result: Result<T, E>, default: T) -> T returns match result`
+- `pub assume_specification<T, E, F: FnOnce(E) -> T>[ Result::<T, E>::unwrap_or_else ]( result: Result<T, E>, op: F, ) -> (res: T) requires result is Err ==> op.requires((result->Err_0,)), ensures result is Ok ==> res == result->Ok_0, result is Err ==> op.ensures((result->Err_0,), res), ;`
+- `pub assume_specification<T: core::default::Default, E>[ Result::<T, E>::unwrap_or_default ]( result: Result<T, E>, ) -> (res: T) ensures result is Ok ==> res == result->Ok_0, result is Err ==> <T as core::default::Default>::default.ensures((), res), ;`
+- `pub open spec fn ok<T, E>(result: Result<T, E>) -> Option<T>`
+- `pub assume_specification<T, E>[ Result::<T, E>::ok ](result: Result<T, E>) -> (opt: Option<T>) ensures opt == ok(result), no_unwind ;`
+- `pub open spec fn err<T, E>(result: Result<T, E>) -> Option<E>`
+- `pub assume_specification<T, E>[ Result::<T, E>::err ](result: Result<T, E>) -> (opt: Option<E>) ensures opt == err(result), no_unwind ;`
+- `pub assume_specification<T: Clone, E: Clone>[ <Result<T, E> as Clone>::clone ]( result: &Result<T, E>, ) -> (res: Result<T, E>) ensures match (*result, res)`
+- `pub assume_specification<T, E>[ Result::<Option<T>, E>::transpose ]( result: Result<Option<T>, E>, ) -> Option<Result<T, E>> returns match result`
+- `pub assume_specification<T, E>[ Result::<Result<T, E>, E>::flatten ]( result: Result<Result<T, E>, E>, ) -> Result<T, E> returns match result`
+
+## vstd::string
+
+- `pub open spec fn is_ascii(s: &str) -> bool`
+- `pub assume_specification[ str::is_ascii ](s: &str) -> (b: bool) ensures b == is_ascii(s), ;`
+- `pub assume_specification[ str::to_owned ](s: &str) -> (res: String) ensures s@ == res@, ;`
+- `pub assume_specification[ str::as_bytes ](s: &str) -> (b: &[u8]) ensures b@ == s.spec_bytes(), opens_invariants none no_unwind ;`
+- `pub assume_specification[ str::len ](s: &str) -> usize returns s.spec_bytes().len() as usize, opens_invariants none no_unwind ;`
+- `pub assume_specification[ str::is_empty ](s: &str) -> bool returns s@.len() == 0, opens_invariants none no_unwind ;`
+- `pub assume_specification[ str::is_char_boundary ](s: &str, index: usize) -> bool returns is_char_boundary(s.spec_bytes(), index as int), ;`
+- `pub assume_specification[ str::split_at ](s: &str, mid: usize) -> (res: (&str, &str)) requires is_char_boundary(s.spec_bytes(), mid as int), ensures res.0.spec_bytes() =~= s.spec_bytes()[..mid], res.1.spec_bytes() =~= s.spec_bytes()[mid..], ;`
+- `pub assume_specification[ str::from_utf8_unchecked ](v: &[u8]) -> (res: &str) requires valid_utf8(v@), ensures res.spec_bytes() =~= v@, ;`
+- `pub uninterp spec fn to_string_from_display_ensures<T: core::fmt::Display + ?Sized>( t: &T, s: String, ) -> bool;`
+- `pub assume_specification<T: core::fmt::Display + ?Sized>[ <T as ToString>::to_string ]( t: &T, ) -> (res: String) ensures to_string_from_display_ensures::<T>(t, res), ;`
+- `pub uninterp spec fn strlit_view_id(s: Seq<char>) -> int;`
+- `pub broadcast group group_string_axioms`
+- `pub broadcast group group_string_axioms`
+- `pub open spec fn string_is_ascii(s: &String) -> bool`
+- `pub assume_specification<'a>[ String::as_str ](s: &'a String) -> (res: &'a str) ensures res@ == s@, opens_invariants none no_unwind ;`
+- `pub assume_specification<'a>[ <String as core::ops::Deref>::deref ](s: &'a String) -> (res: &'a str) ensures res@ == s@, ;`
+- `pub assume_specification[ <String as Clone>::clone ](s: &String) -> (res: String) ensures res == s, ;`
+- `pub assume_specification[ <String as PartialEq>::eq ](s: &String, other: &String) -> (res: bool) ensures res == (s@ == other@), ;`
+- `pub assume_specification[ String::new ]() -> (res: String) ensures res@ == Seq::<char>::empty(), ;`
+- `pub assume_specification[ String::push ](s: &mut String, c: char) ensures final(s)@ == old(s)@.push(c), ;`
+- `pub assume_specification[ String::pop ](s: &mut String) -> (res: Option<char>) ensures old(s)@.len() == 0 ==> res is None && final(s)@ == old(s)@, old(s)@.len() > 0 ==> res == Some(old(s)@.last()) && final(s)@ == old(s)@.drop_last(), ;`
+- `pub assume_specification[ String::push_str ](s: &mut String, other: &str) ensures final(s)@ == old(s)@ + other@, ;`
+- `pub assume_specification[ String::is_empty ](s: &String) -> (res: bool) ensures res == (s@.len() == 0), opens_invariants none no_unwind ;`
+- `pub assume_specification[ String::clear ](s: &mut String) ensures final(s)@ == Seq::<char>::empty(), ;`
+- `pub assume_specification[ <String as core::default::Default>::default ]() -> (r: String) ensures r@ == Seq::<char>::empty(), ;`
+- `pub uninterp spec fn into_iter_elts<'a>(i: Chars<'a>) -> Seq<char>;`
+- `pub assume_specification[ str::chars ](s: &str) -> (iter: Chars<'_>) ensures IteratorSpec::remaining(&iter) == s@, IteratorSpec::remaining(&iter).len() <= s.len(), IteratorSpec::decrease(&iter) is Some, ;`
+- `pub open spec fn str_slice_in_bounds<R: RangeBoundsSpec<usize>>(range: &R, s: &str) -> bool`
+- `pub open spec fn str_slice_index_postcondition<R: RangeBoundsSpec<usize>>( range: &R, s: Seq<u8>, r: Seq<u8>, ) -> bool`
+- `pub open spec fn str_slice_index_mut_postcondition<R: RangeBoundsSpec<usize>>( range: &R, old_s: Seq<u8>, final_s: Seq<u8>, r: Seq<u8>, final_r: Seq<u8>, ) -> bool`
+- `pub assume_specification[ <(Bound<usize>, Bound<usize>) as SliceIndex<str>>::get ]( i: (Bound<usize>, Bound<usize>), s: &str, ) -> (r: Option<&str>) ;`
+- `pub assume_specification[ <(Bound<usize>, Bound<usize>) as SliceIndex<str>>::index ]( i: (Bound<usize>, Bound<usize>), s: &str, ) -> (r: &str) ;`
+- `pub assume_specification[ <(Bound<usize>, Bound<usize>) as SliceIndex<str>>::get_mut ]( i: (Bound<usize>, Bound<usize>), s: &mut str, ) -> (r: Option<&mut str>) ;`
+- `pub assume_specification[ <(Bound<usize>, Bound<usize>) as SliceIndex<str>>::index_mut ]( i: (Bound<usize>, Bound<usize>), s: &mut str, ) -> (r: &mut str) ;`
+- `pub assume_specification[ <Range<usize> as SliceIndex<str>>::get ](i: Range<usize>, s: &str) -> (r: Option<&<Range<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <Range<usize> as SliceIndex<str>>::index ]( i: Range<usize>, s: &str, ) -> (r: &<Range<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <Range<usize> as SliceIndex<str>>::get_mut ]( i: Range<usize>, s: &mut str, ) -> (r: Option<&mut <Range<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <Range<usize> as SliceIndex<str>>::index_mut ]( i: Range<usize>, s: &mut str, ) -> (r: &mut <Range<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeFrom<usize> as SliceIndex<str>>::get ]( i: RangeFrom<usize>, s: &str, ) -> (r: Option<&<RangeFrom<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeFrom<usize> as SliceIndex<str>>::index ]( i: RangeFrom<usize>, s: &str, ) -> (r: &<RangeFrom<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeFrom<usize> as SliceIndex<str>>::get_mut ]( i: RangeFrom<usize>, s: &mut str, ) -> (r: Option<&mut <RangeFrom<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeFrom<usize> as SliceIndex<str>>::index_mut ]( i: RangeFrom<usize>, s: &mut str, ) -> (r: &mut <RangeFrom<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeFull as SliceIndex<str>>::get ](i: RangeFull, s: &str) -> (r: Option<&<RangeFull as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeFull as SliceIndex<str>>::index ](i: RangeFull, s: &str) -> (r: &<RangeFull as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeFull as SliceIndex<str>>::get_mut ]( i: RangeFull, s: &mut str, ) -> (r: Option<&mut <RangeFull as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeFull as SliceIndex<str>>::index_mut ]( i: RangeFull, s: &mut str, ) -> (r: &mut <RangeFull as SliceIndex<str>>::Output) ;`
+- `pub uninterp spec fn spec_range_inclusive_unspecified_str_in_bounds( range: &RangeInclusive<usize>, s: &str, ) -> bool;`
+- `pub assume_specification[ <RangeInclusive<usize> as SliceIndex<str>>::get ]( i: RangeInclusive<usize>, s: &str, ) -> (r: Option<&<RangeInclusive<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeInclusive<usize> as SliceIndex<str>>::index ]( i: RangeInclusive<usize>, s: &str, ) -> (r: &<RangeInclusive<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeInclusive<usize> as SliceIndex<str>>::get_mut ]( i: RangeInclusive<usize>, s: &mut str, ) -> (r: Option<&mut <RangeInclusive<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeInclusive<usize> as SliceIndex<str>>::index_mut ]( i: RangeInclusive<usize>, s: &mut str, ) -> (r: &mut <RangeInclusive<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeTo<usize> as SliceIndex<str>>::get ]( i: RangeTo<usize>, s: &str, ) -> (r: Option<&<RangeTo<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeTo<usize> as SliceIndex<str>>::index ]( i: RangeTo<usize>, s: &str, ) -> (r: &<RangeTo<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeTo<usize> as SliceIndex<str>>::get_mut ]( i: RangeTo<usize>, s: &mut str, ) -> (r: Option<&mut <RangeTo<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeTo<usize> as SliceIndex<str>>::index_mut ]( i: RangeTo<usize>, s: &mut str, ) -> (r: &mut <RangeTo<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeToInclusive<usize> as SliceIndex<str>>::get ]( i: RangeToInclusive<usize>, s: &str, ) -> (r: Option<&<RangeToInclusive<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeToInclusive<usize> as SliceIndex<str>>::index ]( i: RangeToInclusive<usize>, s: &str, ) -> (r: &<RangeToInclusive<usize> as SliceIndex<str>>::Output) ;`
+- `pub assume_specification[ <RangeToInclusive<usize> as SliceIndex<str>>::get_mut ]( i: RangeToInclusive<usize>, s: &mut str, ) -> (r: Option<&mut <RangeToInclusive<usize> as SliceIndex<str>>::Output>) ;`
+- `pub assume_specification[ <RangeToInclusive<usize> as SliceIndex<str>>::index_mut ]( i: RangeToInclusive<usize>, s: &mut str, ) -> (r: &mut <RangeToInclusive<usize> as SliceIndex<str>>::Output) ;`
+
+## vstd::raw_ptr
+
+- `pub uninterp spec fn null() -> Self;`
+- `pub assume_specification<T: core::marker::PointeeSized>[ <*mut T as PartialEq<*mut T>>::eq ]( x: &*mut T, y: &*mut T, ) -> (res: bool) ensures res <==> (x@.addr == y@.addr) && (x@.metadata == y@.metadata), ;`
+- `pub assume_specification<T: core::marker::PointeeSized>[ <*const T as PartialEq<*const T>>::eq ]( x: &*const T, y: &*const T, ) -> (res: bool) ensures res <==> (x@.addr == y@.addr) && (x@.metadata == y@.metadata), ;`
+- `pub open spec fn ptr(&self) -> *mut T`
+- `pub open spec fn opt_value(&self) -> MemContents<T>`
+- `pub open spec fn is_init(&self) -> bool`
+- `pub open spec fn is_uninit(&self) -> bool`
+- `pub open spec fn value(&self) -> T recommends self.is_init(),`
+- `pub open spec fn is_init(&self) -> bool`
+- `pub open spec fn is_uninit(&self) -> bool`
+- `pub open spec fn value(&self) -> T recommends self is Init,`
+- `pub uninterp spec fn ptr_mut_from_data<T: core::marker::PointeeSized>(data: PtrData<T>) -> *mut T;`
+- `pub open spec fn ptr_from_data<T: core::marker::PointeeSized>(data: PtrData<T>) -> *const T`
+- `pub uninterp spec fn view_reverse_for_eq<T: ?Sized>(data: PtrData<T>) -> *mut T;`
+- `pub closed spec fn view_reverse_for_eq_sized<T>(addr: usize, provenance: Provenance) -> *mut T`
+- `pub open spec fn ptr_null< T: ::core::marker::PointeeSized + core::ptr::Pointee<Metadata = ()>, >() -> *const T`
+- `pub assume_specification< T: core::marker::PointeeSized + core::ptr::Pointee<Metadata = ()>, >[ core::ptr::null ]() -> (res: *const T) ensures res == ptr_null::<T>(), opens_invariants none no_unwind ;`
+- `pub open spec fn ptr_null_mut< T: core::marker::PointeeSized + core::ptr::Pointee<Metadata = ()>, >() -> *mut T`
+- `pub assume_specification< T: core::marker::PointeeSized + core::ptr::Pointee<Metadata = ()>, >[ core::ptr::null_mut ]() -> (res: *mut T) ensures res == ptr_null_mut::<T>(), opens_invariants none no_unwind ;`
+- `pub open spec fn spec_cast_ptr_to_thin_ptr<T: ?Sized, U: Sized>(ptr: *mut T) -> *mut U`
+- `pub open spec fn spec_cast_array_ptr_to_slice_ptr<T, const N: usize>(ptr: *mut [T; N]) -> *mut [T]`
+- `pub open spec fn spec_cast_slice_ptr_to_slice_ptr<T, U>(ptr: *mut [T]) -> *mut [U]`
+- `pub open spec fn spec_cast_slice_ptr_to_str_ptr<T>(ptr: *mut [T]) -> *mut str`
+- `pub open spec fn spec_cast_str_ptr_to_slice_ptr<T>(ptr: *mut str) -> *mut [T]`
+- `pub open spec fn spec_cast_ptr_to_usize<T: Sized>(ptr: *mut T) -> usize`
+- `pub open spec fn spec_addr<T: ::core::marker::PointeeSized>(p: *$mu T) -> usize { p@.addr } #[verifier::when_used_as_spec(spec_addr)] #[cfg(verus_keep_ghost)] pub assume_specification<T: ::core::marker::PointeeSized>[<*$mu T>::addr](p: *$mu T) -> (addr: usize) ensures addr == spec_addr(p) opens_invariants none no_unwind;`
+- `pub open spec fn spec_with_addr<T: ::core::marker::PointeeSized>(p: *$mu T, addr: usize) -> *$mu T`
+- `pub assume_specification<T: ::core::marker::PointeeSized>[<*$mu T>::with_addr](p: *$mu T, addr: usize) -> (q: *$mu T) ensures q == spec_with_addr(p, addr) opens_invariants none no_unwind;`
+- `pub broadcast group group_raw_ptr_axioms`
+- `pub open spec fn view(self) -> Provenance`
+- `pub uninterp spec fn provenance(self) -> Provenance;`
+- `pub uninterp spec fn provenance(self) -> Provenance;`
+- `pub uninterp spec fn dom(self) -> Set<int>;`
+- `pub open spec fn is_range(self, start: int, len: int) -> bool`
+- `pub open spec fn contains_range(self, start: int, len: int) -> bool`
+- `pub uninterp spec fn view(self) -> DeallocData;`
+- `pub open spec fn addr(self) -> usize`
+- `pub open spec fn size(self) -> nat`
+- `pub open spec fn align(self) -> nat`
+- `pub open spec fn provenance(self) -> Provenance`
+- `pub uninterp spec fn value(self) -> T;`
+- `pub uninterp spec fn ptr(self) -> *const T;`
+
+## vstd::atomic
+
+- `pub uninterp spec fn view(self) -> $p_data_ident;`
+- `pub open spec fn is_for(&self, patomic: $at_ident) -> bool`
+- `pub open spec fn points_to(&self, v: $value_ty) -> bool`
+- `pub open spec fn value(&self) -> $value_ty`
+- `pub open spec fn id(&self) -> AtomicCellId`
+- `pub uninterp spec fn view(self) -> $p_data_ident <T>;`
+- `pub open spec fn is_for(&self, patomic: $at_ident <T>) -> bool`
+- `pub open spec fn points_to(&self, v: $value_ty) -> bool`
+- `pub open spec fn value(&self) -> $value_ty`
+- `pub open spec fn id(&self) -> AtomicCellId`
+- `pub uninterp spec fn id(&self) -> int;`
+- `pub uninterp spec fn pred(self) -> Pred;`
+- `pub uninterp spec fn resolves(self) -> bool;`
+- `pub uninterp spec fn input(self) -> X;`
+- `pub uninterp spec fn output(self) -> Y;`
+- `pub open spec fn req(self, x: X) -> bool`
+- `pub open spec fn ens(self, x: X, y: Y) -> bool`
+- `pub open spec fn outer_mask(self) -> ISet<int>`
+- `pub open spec fn inner_mask(self) -> ISet<int>`
+- `pub uninterp spec fn atomic_update(self) -> AtomicUpdate<X, Y, Pred>;`
+- `pub open spec fn is_for(self, atomic_update: AtomicUpdate<X, Y, Pred>) -> bool`
+- `pub uninterp spec fn input(self) -> X;`
+- `pub uninterp spec fn output(self) -> Y;`
+- `pub uninterp spec fn pred_args<Pred, Args>(pred: Pred) -> Args;`
+- `pub open spec fn is_commit(self) -> bool`
+- `pub open spec fn is_abort(self) -> bool`
+- `pub open spec fn branch_bool<T: UpdateTry>(this: T) -> bool`
+
+## vstd::simple_pptr
+
+- `pub open spec fn spec_addr(p: PPtr<V>) -> usize`
+- `pub open spec fn pptr(&self) -> PPtr<V>`
+- `pub closed spec fn addr(self) -> usize`
+- `pub closed spec fn mem_contents(&self) -> MemContents<V>`
+- `pub open spec fn opt_value(&self) -> MemContents<V>`
+- `pub open spec fn is_init(&self) -> bool`
+- `pub open spec fn is_uninit(&self) -> bool`
+- `pub open spec fn value(&self) -> V recommends self.is_init(),`
+
+## vstd::layout
+
+- `pub open spec fn valid_layout(size: usize, align: usize) -> bool`
+- `pub uninterp spec fn is_sized<V: ?Sized>() -> bool;`
+- `pub uninterp spec fn size_of<V>() -> nat;`
+- `pub uninterp spec fn align_of<V>() -> nat;`
+- `pub uninterp spec fn spec_size_of_val<V: ?Sized>(val: &V) -> nat;`
+- `pub uninterp spec fn spec_align_of_val<V: ?Sized>(val: &V) -> nat;`
+- `pub open spec fn size_of_as_usize<V>() -> usize recommends size_of::<V>() as usize as int == size_of::<V>(),`
+- `pub open spec fn align_of_as_usize<V>() -> usize recommends align_of::<V>() as usize as int == align_of::<V>(),`
+- `pub open spec fn size_of_val_as_usize<V: ?Sized>(val: &V) -> usize recommends spec_size_of_val::<V>(val) as usize as int == spec_size_of_val::<V>(val),`
+- `pub open spec fn align_of_val_as_usize<V: ?Sized>(val: &V) -> usize recommends spec_align_of_val::<V>(val) as usize as int == spec_align_of_val::<V>(val),`
+- `pub assume_specification<V>[ core::mem::size_of::<V> ]() -> (u: usize) ensures u as nat == size_of::<V>(), opens_invariants none no_unwind ;`
+- `pub assume_specification<V>[ core::mem::align_of::<V> ]() -> (u: usize) ensures u as nat == align_of::<V>(), opens_invariants none no_unwind ;`
+- `pub assume_specification<V: ?Sized>[ core::mem::size_of_val::<V> ](val: &V) -> (u: usize) ensures u as nat == spec_size_of_val::<V>(val), opens_invariants none no_unwind ;`
+- `pub assume_specification<V: ?Sized>[ core::mem::align_of_val::<V> ](val: &V) -> (u: usize) ensures u as nat == spec_align_of_val::<V>(val), opens_invariants none no_unwind ;`
+- `pub broadcast group group_align_properties`
+- `pub broadcast group group_layout_axioms`
+
+## vstd::set
+
+- `pub uninterp spec fn to_iset(self) -> ISet<A>;`
+- `pub closed spec fn empty() -> Set<A>`
+- `pub closed spec fn new_from_iset(s: ISet<A>) -> Option<Set<A>>`
+- `pub closed spec fn new(f: spec_fn(A) -> bool) -> Option<Set<A>>`
+- `pub open spec fn full() -> Option<Set<A>>`
+- `pub open spec fn contains(self, a: A) -> bool`
+- `pub open spec fn spec_has(self, a: A) -> bool`
+- `pub open spec fn subset_of(self, s2: Set<A>) -> bool`
+- `pub open spec fn spec_le(self, s2: Set<A>) -> bool`
+- `pub closed spec fn insert(self, a: A) -> Set<A>`
+- `pub closed spec fn remove(self, a: A) -> Set<A>`
+- `pub closed spec fn union(self, s2: Set<A>) -> Set<A>`
+- `pub open spec fn spec_add(self, s2: Set<A>) -> Set<A>`
+- `pub closed spec fn intersect(self, s2: Set<A>) -> Set<A>`
+- `pub open spec fn spec_mul(self, s2: Set<A>) -> Set<A>`
+- `pub closed spec fn difference(self, s2: Set<A>) -> Set<A>`
+- `pub open spec fn spec_sub(self, s2: Set<A>) -> Set<A>`
+- `pub open spec fn complement(self) -> Option<Set<A>>`
+- `pub closed spec fn filter(self, f: spec_fn(A) -> bool) -> Set<A>`
+- `pub open spec fn finite(self) -> bool`
+- `pub open spec fn congruent(self, s2: ISet<A>) -> bool`
+- `pub closed spec fn len(self) -> nat`
+- `pub open spec fn choose(self) -> A`
+- `pub open spec fn disjoint(self, s2: Self) -> bool`
+- `pub open spec fn fold<B>(self, z: B, f: spec_fn(B, A) -> B) -> B recommends super::super::iset::fold::is_fun_commutative(f),`
+- `pub broadcast proof fn lemma_set_empty<A>(a: A) ensures !(#[trigger] Set::empty().contains(a)),`
+- `pub broadcast proof fn lemma_set_new<A>(f: spec_fn(A) -> bool, a: A) requires Set::<A>::new(f) is Some, ensures #[trigger] Set::<A>::new(f).unwrap().contains(a) == f(a),`
+- `pub broadcast proof fn lemma_set_new_some<A>(f: spec_fn(A) -> bool) requires ISet::<A>::new(f).finite(), ensures #[trigger] Set::<A>::new(f) is Some,`
+- `pub broadcast proof fn lemma_set_new_from_iset<A>(s: ISet<A>) requires s.finite(), ensures #![trigger Set::<A>::new_from_iset(s)] Set::<A>::new_from_iset(s) is Some, Set::<A>::new_from_iset(s).unwrap().to_iset() == s,`
+- `pub broadcast proof fn lemma_set_insert_same<A>(s: Set<A>, a: A) ensures #[trigger] s.insert(a).contains(a),`
+- `pub broadcast proof fn lemma_set_insert_different<A>(s: Set<A>, a1: A, a2: A) requires a1 != a2, ensures #[trigger] s.insert(a2).contains(a1) == s.contains(a1),`
+- `pub broadcast proof fn lemma_set_remove_same<A>(s: Set<A>, a: A) ensures !(#[trigger] s.remove(a).contains(a)),`
+- `pub broadcast proof fn lemma_set_remove_insert<A>(s: Set<A>, a: A) requires s.contains(a), ensures (#[trigger] s.remove(a)).insert(a) == s,`
+- `pub broadcast proof fn lemma_set_remove_different<A>(s: Set<A>, a1: A, a2: A) requires a1 != a2, ensures #[trigger] s.remove(a2).contains(a1) == s.contains(a1),`
+- `pub broadcast proof fn lemma_set_union<A>(s1: Set<A>, s2: Set<A>, a: A) ensures #[trigger] s1.union(s2).contains(a) == (s1.contains(a) || s2.contains(a)),`
+- `pub broadcast proof fn lemma_set_intersect<A>(s1: Set<A>, s2: Set<A>, a: A) ensures #[trigger] s1.intersect(s2).contains(a) == (s1.contains(a) && s2.contains(a)),`
+- `pub broadcast proof fn lemma_set_difference<A>(s1: Set<A>, s2: Set<A>, a: A) ensures #[trigger] s1.difference(s2).contains(a) == (s1.contains(a) && !s2.contains(a)),`
+- `pub broadcast proof fn lemma_set_complement<A>(s: Set<A>, a: A) requires ISet::new(|a| !s.contains(a)).finite(), ensures #[trigger] s.complement().unwrap().contains(a) == !s.contains(a),`
+- `pub broadcast proof fn lemma_set_filter<A>(s: Set<A>, f: spec_fn(A) -> bool, a: A) ensures #[trigger] s.filter(f).contains(a) == (s.contains(a) && f(a)),`
+- `pub broadcast proof fn lemma_set_empty_len<A>() ensures #[trigger] Set::<A>::empty().len() == 0,`
+- `pub broadcast proof fn lemma_set_insert_len<A>(s: Set<A>, a: A) ensures #[trigger] s.insert(a).len() == s.len() + (if s.contains(a)`
+- `pub broadcast proof fn lemma_set_remove_len<A>(s: Set<A>, a: A) ensures s.len() == #[trigger] s.remove(a).len() + (if s.contains(a)`
+- `pub broadcast proof fn lemma_set_contains_len<A>(s: Set<A>, a: A) requires #[trigger] s.contains(a), ensures #[trigger] s.len() != 0,`
+- `pub broadcast proof fn lemma_set_choose_len<A>(s: Set<A>) requires #[trigger] s.len() != 0, ensures #[trigger] s.contains(s.choose()),`
+- `pub broadcast proof fn lemma_to_iset_finite<A>(s: Set<A>) ensures #[trigger] s.to_iset().finite(),`
+- `pub broadcast proof fn lemma_to_iset_len<A>(s: Set<A>) ensures #[trigger] s.to_iset().len() == s.len(),`
+- `pub broadcast group group_set_lemmas`
+
+## vstd::set_lib
+
+- `pub open spec fn is_empty(self) -> (b: bool)`
+- `pub closed spec fn map<B>(self, f: spec_fn(A) -> B) -> Set<B>`
+- `pub broadcast proof fn lemma_map_contains<B>(self, f: spec_fn(A) -> B, b: B) ensures #[trigger] self.map(f).contains(b) <==> exists|a: A| self.contains(a) && b == f(a),`
+- `pub closed spec fn map_by<B>(self, fwd: spec_fn(A) -> B, rev: spec_fn(B) -> A) -> Set<B> recommends forall|a: A| self.contains(a) ==> rev(fwd(a)) == a,`
+- `pub broadcast proof fn lemma_map_by_contains<B>( self, fwd: spec_fn(A) -> B, rev: spec_fn(B) -> A, b: B, ) ensures #[trigger] self.map_by(fwd, rev).contains(b) <==> self.contains(rev(b)) && b == fwd( rev(b), ), decreases self.len(),`
+- `pub closed spec fn map_flatten_by<B>( self, fwd: spec_fn(A) -> Set<B>, rev: spec_fn(B) -> A, ) -> Set<B> recommends forall|a: A, b: B| #[trigger] self.contains(a) && fwd(a).contains(b) ==> #[trigger] rev(b) == a,`
+- `pub broadcast proof fn lemma_map_flatten_by_contains<B>( self, fwd: spec_fn(A) -> Set<B>, rev: spec_fn(B) -> A, b: B, ) requires forall|a: A, b: B| #[trigger] self.contains(a) && fwd(a).contains(b) ==> #[trigger] rev(b) == a, ensures #[trigger] self.map_flatten_by(fwd, rev).contains(b) <==> self.contains(rev(b)) && fwd( rev(b), ).contains(b), decreases self.len(),`
+- `pub open spec fn to_seq(self) -> Seq<A> decreases self.len(),`
+- `pub open spec fn to_sorted_seq(self, leq: spec_fn(A, A) -> bool) -> Seq<A>`
+- `pub open spec fn is_singleton(self) -> bool`
+- `pub open spec fn injective_on<B>(self, r: spec_fn(A) -> B) -> bool`
+- `pub open spec fn has_least(self, leq: spec_fn(A, A) -> bool, min: A) -> bool`
+- `pub open spec fn has_minimum(self, leq: spec_fn(A, A) -> bool, min: A) -> bool`
+- `pub open spec fn has_greatest(self, leq: spec_fn(A, A) -> bool, max: A) -> bool`
+- `pub open spec fn has_maximum(self, leq: spec_fn(A, A) -> bool, max: A) -> bool`
+- `pub proof fn lemma_injective_on_subset<B>(self, r: spec_fn(A) -> B, other: Self) requires other <= self, self.injective_on(r), ensures other.injective_on(r),`
+- `pub closed spec fn find_unique_minimal(self, r: spec_fn(A, A) -> bool) -> A recommends total_ordering(r), self.len() > 0, decreases self.len(),`
+- `pub closed spec fn find_unique_maximal(self, r: spec_fn(A, A) -> bool) -> A recommends total_ordering(r), self.len() > 0,`
+- `pub open spec fn to_multiset(self) -> Multiset<A> decreases self.len(),`
+- `pub proof fn lemma_len0_is_empty(self) requires self.len() == 0, ensures self == Set::<A>::empty(),`
+- `pub proof fn lemma_singleton_size(self) requires self.is_singleton(), ensures self.len() == 1,`
+- `pub proof fn lemma_is_singleton(s: Set<A>) ensures s.is_singleton() == (s.len() == 1),`
+- `pub proof fn lemma_len_filter(self, f: spec_fn(A) -> bool) ensures self.filter(f).len() <= self.len(), decreases self.len(),`
+- `pub proof fn lemma_greatest_implies_maximal(self, r: spec_fn(A, A) -> bool, max: A) requires pre_ordering(r), ensures self.has_greatest(r, max) ==> self.has_maximum(r, max),`
+- `pub proof fn lemma_least_implies_minimal(self, r: spec_fn(A, A) -> bool, min: A) requires pre_ordering(r), ensures self.has_least(r, min) ==> self.has_minimum(r, min),`
+- `pub proof fn lemma_maximal_equivalent_greatest(self, r: spec_fn(A, A) -> bool, max: A) requires total_ordering(r), ensures self.has_greatest(r, max) <==> self.has_maximum(r, max),`
+- `pub proof fn lemma_minimal_equivalent_least(self, r: spec_fn(A, A) -> bool, min: A) requires total_ordering(r), ensures self.has_least(r, min) <==> self.has_minimum(r, min),`
+- `pub proof fn lemma_least_is_unique(self, r: spec_fn(A, A) -> bool) requires partial_ordering(r), ensures forall|min: A, min_prime: A| self.has_least(r, min) && self.has_least(r, min_prime) ==> min == min_prime,`
+- `pub proof fn lemma_greatest_is_unique(self, r: spec_fn(A, A) -> bool) requires partial_ordering(r), ensures forall|max: A, max_prime: A| self.has_greatest(r, max) && self.has_greatest(r, max_prime) ==> max == max_prime,`
+- `pub proof fn lemma_minimal_is_unique(self, r: spec_fn(A, A) -> bool) requires total_ordering(r), ensures forall|min: A, min_prime: A| self.has_minimum(r, min) && self.has_minimum(r, min_prime) ==> min == min_prime,`
+- `pub proof fn lemma_maximal_is_unique(self, r: spec_fn(A, A) -> bool) requires total_ordering(r), ensures forall|max: A, max_prime: A| self.has_maximum(r, max) && self.has_maximum(r, max_prime) ==> max == max_prime,`
+- `pub broadcast proof fn lemma_set_insert_diff_decreases(self, s: Set<A>, elt: A) requires self.contains(elt), !s.contains(elt), ensures #[trigger] self.difference(s.insert(elt)).len() < self.difference(s).len(),`
+- `pub proof fn lemma_subset_not_in_lt(self: Set<A>, s2: Set<A>, elt: A) requires self.subset_of(s2), !self.contains(elt), s2.contains(elt), ensures self.len() < s2.len(),`
+- `pub broadcast proof fn lemma_set_map_insert_commute<B>(self, elt: A, f: spec_fn(A) -> B) ensures #[trigger] self.insert(elt).map(f) =~= self.map(f).insert(f(elt)),`
+- `pub proof fn lemma_map_union_commute<B>(self, t: Set<A>, f: spec_fn(A) -> B) ensures (self.union(t)).map(f) =~= self.map(f).union(t.map(f)),`
+- `pub open spec fn all(&self, pred: spec_fn(A) -> bool) -> bool`
+- `pub open spec fn any(&self, pred: spec_fn(A) -> bool) -> bool`
+- `pub broadcast proof fn lemma_any_map_preserved_pred<B>( self, p: spec_fn(A) -> bool, q: spec_fn(B) -> bool, f: spec_fn(A) -> B, ) requires #[trigger] self.any(p), forall|x: A| #[trigger] p(x) ==> q(f(x)), ensures #[trigger] self.map(f).any(q),`
+- `pub open spec fn filter_map<B>(self, f: spec_fn(A) -> Option<B>) -> Set<B>`
+- `pub broadcast proof fn lemma_filter_map_insert<B>( s: Set<A>, f: spec_fn(A) -> Option<B>, elem: A, ) ensures #[trigger] s.insert(elem).filter_map(f) == (match f(elem)`
+- `pub broadcast proof fn lemma_filter_map_union<B>(self, f: spec_fn(A) -> Option<B>, t: Set<A>) ensures #[trigger] self.union(t).filter_map(f) == self.filter_map(f).union(t.filter_map(f)),`
+- `pub broadcast proof fn lemma_set_all_subset(self, s2: Set<A>, p: spec_fn(A) -> bool) requires #[trigger] self.subset_of(s2), s2.all(p), ensures #[trigger] self.all(p),`
+- `pub broadcast proof fn lemma_to_seq_to_set_id(self) ensures #[trigger] self.to_seq().to_set() =~= self, decreases self.len(),`
+- `pub broadcast proof fn lemma_to_seq_no_duplicates(self) ensures #[trigger] self.to_seq().no_duplicates(), decreases self.len(),`
+- `pub broadcast proof fn lemma_to_seq_len(self) ensures #[trigger] self.to_seq().len() == self.len(), decreases self.len(),`
+- `pub closed spec fn flatten(self) -> Set<A>`
+- `pub broadcast proof fn lemma_flatten_contains(self, elem: A) ensures #[trigger] self.flatten().contains(elem) <==> (exists|elem_s: Set<A>| #[trigger] self.contains(elem_s) && elem_s.contains(elem)),`
+- `pub open spec fn range(lo: A, hi: A) -> Set<A>`
+- `pub open spec fn range_inclusive(lo: A, hi: A) -> Set<A>`
+- `pub open spec fn from_finite_type(f: spec_fn(A) -> bool) -> Set<A>`
+- `pub proof fn lemma_sets_eq_iff_injective_map_eq<T, S>(s1: Set<T>, s2: Set<T>, f: spec_fn(T) -> S) requires super::relations::injective(f), ensures (s1 == s2) <==> (s1.map(f) == s2.map(f)),`
+- `pub proof fn lemma_sets_eq_iff_injective_map_on_eq<T, S>(s1: Set<T>, s2: Set<T>, f: spec_fn(T) -> S) requires (s1 + s2).injective_on(f), ensures (s1 == s2) <==> (s1.map(f) == s2.map(f)),`
+- `pub proof fn lemma_len_union<A>(s1: Set<A>, s2: Set<A>) ensures s1.union(s2).len() <= s1.len() + s2.len(), decreases s1.len(),`
+- `pub proof fn lemma_len_union_ind<A>(s1: Set<A>, s2: Set<A>) ensures s1.union(s2).len() >= s1.len(), s1.union(s2).len() >= s2.len(), decreases s2.len(),`
+- `pub proof fn lemma_len_intersect<A>(s1: Set<A>, s2: Set<A>) ensures s1.intersect(s2).len() <= s1.len(), decreases s1.len(),`
+- `pub proof fn lemma_len_subset<A>(s1: Set<A>, s2: Set<A>) requires s1.subset_of(s2), ensures s1.len() <= s2.len(),`
+- `pub proof fn lemma_len_difference<A>(s1: Set<A>, s2: Set<A>) ensures s1.difference(s2).len() <= s1.len(), decreases s1.len(),`
+- `pub open spec fn set_int_range(lo: int, hi: int) -> Set<int>`
+- `pub proof fn lemma_int_range(lo: int, hi: int) requires lo <= hi, ensures forall|j: int| set_int_range(lo, hi).contains(j) <==> lo <= j < hi, set_int_range(lo, hi).len() == hi - lo, decreases hi - lo,`
+- `pub proof fn lemma_subset_equality<A>(x: Set<A>, y: Set<A>) requires x.subset_of(y), x.len() == y.len(), ensures x =~= y, decreases x.len(),`
+- `pub proof fn lemma_map_size<A, B>(x: Set<A>, y: Set<B>, f: spec_fn(A) -> B) requires x.injective_on(f), x.map(f) == y, ensures x.len() == y.len(), decreases x.len(),`
+- `pub proof fn lemma_map_size_bound<A, B>(x: Set<A>, y: Set<B>, f: spec_fn(A) -> B) requires x.map(f) == y, ensures y.len() <= x.len(), decreases x.len(),`
+- `pub broadcast proof fn lemma_set_union_again1<A>(a: Set<A>, b: Set<A>) ensures #[trigger] a.union(b).union(b) =~= a.union(b),`
+- `pub broadcast proof fn lemma_set_union_again2<A>(a: Set<A>, b: Set<A>) ensures #[trigger] a.union(b).union(a) =~= a.union(b),`
+- `pub broadcast proof fn lemma_set_intersect_again1<A>(a: Set<A>, b: Set<A>) ensures #![trigger (a.intersect(b)).intersect(b)] (a.intersect(b)).intersect(b) =~= a.intersect(b),`
+- `pub broadcast proof fn lemma_set_intersect_again2<A>(a: Set<A>, b: Set<A>) ensures #![trigger (a.intersect(b)).intersect(a)] (a.intersect(b)).intersect(a) =~= a.intersect(b),`
+- `pub broadcast proof fn lemma_set_difference2<A>(s1: Set<A>, s2: Set<A>, a: A) ensures #![trigger s1.difference(s2).contains(a)] s2.contains(a) ==> !s1.difference(s2).contains(a),`
+- `pub broadcast proof fn lemma_set_disjoint<A>(a: Set<A>, b: Set<A>) ensures #![trigger (a + b).difference(a)] //TODO: this might be too free a.disjoint(b) ==> ((a + b).difference(a) =~= b && (a + b).difference(b) =~= a),`
+- `pub broadcast proof fn lemma_set_empty_equivalency_len<A>(s: Set<A>) ensures #![trigger s.len()] (s.len() == 0 <==> s == Set::<A>::empty()) && (s.len() != 0 ==> exists|x: A| s.contains(x)),`
+- `pub broadcast proof fn lemma_set_disjoint_lens<A>(a: Set<A>, b: Set<A>) ensures a.disjoint(b) ==> #[trigger] (a + b).len() == a.len() + b.len(), decreases a.len(),`
+- `pub proof fn lemma_set_disjoint_iff_empty_intersection<T>(a: Set<T>, b: Set<T>) ensures a.disjoint(b) <==> a.intersect(b).is_empty(),`
+- `pub broadcast proof fn lemma_set_intersect_union_lens<A>(a: Set<A>, b: Set<A>) ensures #[trigger] (a + b).len() + #[trigger] a.intersect(b).len() == a.len() + b.len(), decreases a.len(),`
+- `pub broadcast proof fn lemma_set_difference_len<A>(a: Set<A>, b: Set<A>) ensures (#[trigger] a.difference(b).len() + b.difference(a).len() + a.intersect(b).len() == (a + b).len()) && (a.difference(b).len() == a.len() - a.intersect(b).len()), decreases a.len(),`
+- `pub broadcast group group_set_properties`
+- `pub broadcast proof fn lemma_set_is_empty<A>(s: Set<A>) requires !(#[trigger] s.is_empty()), ensures exists|a: A| s.contains(a),`
+- `pub broadcast proof fn lemma_set_is_empty_len0<A>(s: Set<A>) ensures #[trigger] s.is_empty() <==> s.len() == 0,`
+- `pub open spec fn check_argument_is_set<A>(s: Set<A>) -> Set<A>`
+- `pub broadcast group group_set_lib_default`
+
+## vstd::multiset
+
+- `pub uninterp spec fn count(self, value: V) -> nat;`
+- `pub uninterp spec fn len(self) -> nat;`
+- `pub uninterp spec fn empty() -> Self;`
+- `pub uninterp spec fn from_map(m: Map<V, nat>) -> Self;`
+- `pub open spec fn from_set(m: Set<V>) -> Self`
+- `pub uninterp spec fn singleton(v: V) -> Self;`
+- `pub uninterp spec fn add(self, m2: Self) -> Self;`
+- `pub uninterp spec fn sub(self, m2: Self) -> Self;`
+- `pub open spec fn insert(self, v: V) -> Self`
+- `pub open spec fn remove(self, v: V) -> Self`
+- `pub open spec fn update(self, v: V, mult: nat) -> Self`
+- `pub open spec fn subset_of(self, m2: Self) -> bool`
+- `pub open spec fn spec_le(self, m2: Self) -> bool`
+- `pub uninterp spec fn filter(self, f: impl Fn(V) -> bool) -> Self;`
+- `pub open spec fn choose(self) -> V`
+- `pub open spec fn contains(self, v: V) -> bool`
+- `pub open spec fn spec_has(self, v: V) -> bool`
+- `pub open spec fn intersection_with(self, other: Self) -> Self`
+- `pub open spec fn difference_with(self, other: Self) -> Self`
+- `pub open spec fn is_disjoint_from(self, other: Self) -> bool`
+- `pub closed spec fn dom(self) -> Set<V>`
+- `pub broadcast proof fn lemma_multiset_empty_len<V>(m: Multiset<V>) ensures #[trigger] m.len() == 0 <==> m =~= Multiset::empty(), #[trigger] m.len() > 0 ==> exists|v: V| 0 < m.count(v),`
+- `pub broadcast proof fn lemma_from_map_dom<V>(mymap: Map<V, nat>) requires forall|k| #[trigger] mymap.contains_key(k) ==> mymap[k] > 0, ensures #[trigger] Multiset::from_map(mymap).dom() == mymap.dom(),`
+- `pub broadcast group group_multiset_axioms`
+- `pub broadcast proof fn lemma_update_same<V>(m: Multiset<V>, v: V, mult: nat) ensures #[trigger] m.update(v, mult).count(v) == mult,`
+- `pub broadcast proof fn lemma_update_different<V>(m: Multiset<V>, v1: V, mult: nat, v2: V) requires v1 != v2, ensures #[trigger] m.update(v1, mult).count(v2) == m.count(v2),`
+- `pub broadcast proof fn lemma_insert_containment<V>(m: Multiset<V>, x: V, y: V) ensures 0 < #[trigger] m.insert(x).count(y) <==> x == y || 0 < m.count(y),`
+- `pub broadcast proof fn lemma_insert_increases_count_by_1<V>(m: Multiset<V>, x: V) ensures #[trigger] m.insert(x).count(x) == m.count(x) + 1,`
+- `pub broadcast proof fn lemma_insert_non_decreasing<V>(m: Multiset<V>, x: V, y: V) ensures 0 < m.count(y) ==> 0 < #[trigger] m.insert(x).count(y),`
+- `pub broadcast proof fn lemma_insert_other_elements_unchanged<V>(m: Multiset<V>, x: V, y: V) ensures x != y ==> m.count(y) == #[trigger] m.insert(x).count(y),`
+- `pub broadcast proof fn lemma_insert_len<V>(m: Multiset<V>, x: V) ensures #[trigger] m.insert(x).len() == m.len() + 1,`
+- `pub broadcast proof fn lemma_intersection_count<V>(a: Multiset<V>, b: Multiset<V>, x: V) ensures #[trigger] a.intersection_with(b).count(x) == min(a.count(x) as int, b.count(x) as int),`
+- `pub broadcast proof fn lemma_left_pseudo_idempotence<V>(a: Multiset<V>, b: Multiset<V>) ensures #[trigger] a.intersection_with(b).intersection_with(b) =~= a.intersection_with(b),`
+- `pub broadcast proof fn lemma_right_pseudo_idempotence<V>(a: Multiset<V>, b: Multiset<V>) ensures #[trigger] a.intersection_with(a.intersection_with(b)) =~= a.intersection_with(b),`
+- `pub broadcast proof fn lemma_difference_count<V>(a: Multiset<V>, b: Multiset<V>, x: V) ensures #[trigger] a.difference_with(b).count(x) == clip(a.count(x) - b.count(x)),`
+- `pub broadcast proof fn lemma_difference_bottoms_out<V>(a: Multiset<V>, b: Multiset<V>, x: V) ensures #![trigger a.count(x), b.count(x), a.difference_with(b)] a.count(x) <= b.count(x) ==> a.difference_with(b).count(x) == 0,`
+- `pub broadcast group group_multiset_properties`
+
+## vstd::map
+
+- `pub uninterp spec fn dom(self) -> Set<K>;`
+- `pub uninterp spec fn index(self, key: K) -> V recommends self.dom().contains(key), ;`
+- `pub uninterp spec fn new(s: Set<K>, fv: spec_fn(K) -> V) -> Map<K, V>;`
+- `pub closed spec fn empty() -> Map<K, V>`
+- `pub open spec fn spec_index(self, key: K) -> V recommends self.dom().contains(key),`
+- `pub closed spec fn insert(self, key: K, value: V) -> Map<K, V>`
+- `pub closed spec fn remove(self, key: K) -> Map<K, V>`
+- `pub open spec fn len(self) -> nat`
+- `pub open spec fn to_imap(self) -> IMap<K, V>`
+- `pub open spec fn congruent(self, m2: IMap<K, V>) -> bool`
+- `pub broadcast proof fn lemma_map_new_domain<K, V>(s: Set<K>, fv: spec_fn(K) -> V) ensures #![trigger Map::new(s, fv)] Map::new(s, fv).dom() == s,`
+- `pub broadcast proof fn lemma_map_new_index<K, V>(s: Set<K>, fv: spec_fn(K) -> V, k: K) requires s.contains(k), ensures #![trigger Map::new(s, fv)[k]] Map::new(s, fv)[k] == fv(k)`
+- `pub broadcast proof fn lemma_map_empty<K, V>() ensures #[trigger] Map::<K, V>::empty().dom() == Set::<K>::empty(),`
+- `pub broadcast proof fn lemma_map_insert_domain<K, V>(m: Map<K, V>, key: K, value: V) ensures #[trigger] m.insert(key, value).dom() == m.dom().insert(key),`
+- `pub broadcast proof fn lemma_map_insert_same<K, V>(m: Map<K, V>, key: K, value: V) ensures #[trigger] m.insert(key, value)[key] == value,`
+- `pub broadcast proof fn lemma_map_remove_domain<K, V>(m: Map<K, V>, key: K) ensures #[trigger] m.remove(key).dom() == m.dom().remove(key),`
+- `pub broadcast group group_map_lemmas`
+- `pub open spec fn check_argument_is_map<K, V>(m: Map<K, V>) -> Map<K, V>`

@@ -34,6 +34,11 @@ const { values: v, positionals } = parseArgs({
     effort: { type: "string" },
     temperature: { type: "string" },
     style: { type: "string" },
+    prover: { type: "string" },
+    "proof-repairs": { type: "string" },
+    "lift-attempts": { type: "string" },
+    "verus-rlimit": { type: "string" },
+    "verus-timeout": { type: "string" },
     quiet: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -54,6 +59,11 @@ flags (defaults in brackets):
   --model ID         OpenAI model id [${DEFAULT_MODEL}]
   --effort E         reasoning effort: low|medium|high|xhigh|max [${DEFAULT_EFFORT}]
   --style S          prompt style: default | bold (ask for big, risky wins) [default]
+  --prover P        verus | kani [${DEFAULT_OPTIONS.prover}]
+  --proof-repairs N  Verus: LLM rounds to fix a failing proof per attempt [${DEFAULT_OPTIONS.proofRepairs}]
+  --lift-attempts N  Verus: LLM rounds to lift a reference that has no corpus lifted version [${DEFAULT_OPTIONS.liftAttempts}]
+  --verus-rlimit R   Verus: Z3 resource limit per function [${DEFAULT_OPTIONS.verusRlimit}]
+  --verus-timeout S  Verus: wall-clock limit per verification [${DEFAULT_OPTIONS.verusTimeoutSec}]
   --temperature T    only used with --effort none (reasoning models reject it otherwise)
   --port N           server port [8787]`;
 
@@ -72,9 +82,18 @@ const opts: RunOptions = Object.fromEntries(
     reasoningEffort: v.effort ?? process.env.OPENAI_EFFORT ?? DEFAULT_EFFORT,
     temperature: num(v.temperature),
     style: v.style,
+    prover: v.prover,
+    proofRepairs: num(v["proof-repairs"]),
+    liftAttempts: num(v["lift-attempts"]),
+    verusRlimit: num(v["verus-rlimit"]),
+    verusTimeoutSec: num(v["verus-timeout"]),
   }).map(([k, x]) => [k, x ?? (DEFAULT_OPTIONS as any)[k]]),
 ) as RunOptions;
 
+if (opts.prover !== "verus" && opts.prover !== "kani") {
+  console.error(`--prover must be "verus" or "kani" (got "${opts.prover}")`);
+  process.exit(2);
+}
 if (opts.style !== "default" && opts.style !== "bold") {
   console.error(`--style must be "default" or "bold" (got "${opts.style}")`);
   process.exit(2);
@@ -85,16 +104,18 @@ function short(e: Event): string | null {
   switch (e.t) {
     case "run_started": return `run ${e.runId} (${e.versions.proposer}, kani ${e.versions.kani}) opts=${JSON.stringify(e.options)}`;
     case "contract_result": return `contract ${e.ok ? "ok" : "FAILED"}: ${e.entries.map((x) => x.name).join(", ")} ${e.violations.map((x) => `[${x.rule}@${x.line}]`).join(" ")}`;
-    case "setup_result": return `setup ${e.ok ? "ok" : "FAILED"}: ${e.refSanity.map((d) => `${d.fn}=${d.verdict}(${d.solveMs}ms)`).join(" ")}`;
+    case "setup_result":
+      if (e.verus) return `setup ${e.ok ? "ok" : "FAILED"} (verus, lifted reference: ${e.verus.lifted}${e.verus.liftRounds ? `, ${e.verus.liftRounds} round(s)` : ""}): proved ${e.verus.proved.join(", ") || "-"}; tested only ${e.verus.testedOnly.join(", ") || "-"}`;
+      return `setup ${e.ok ? "ok" : "FAILED"}: ${e.refSanity.map((d) => `${d.fn}=${d.verdict}(${d.solveMs}ms)`).join(" ")}`;
     case "attempt_started": return `\n── attempt ${e.attempt}`;
     case "llm_proposal": return `${a}proposal: "${e.proposal.strategy}" (${e.proposal.confidence}), diff ${e.diff.split("\n").length} lines`;
     case "stage_result": {
       const d: any = e.detail;
-      const extra = e.stage === "kani" ? ` ${d.verdict} ${d.solveMs}ms ${d.solver}` : e.stage === "bench" && d.perFn?.[0] ? ` best ${d.perFn[0].bestNs?.toFixed(2)}ns → cand ${d.perFn[0].candNs?.toFixed(2)}ns (${d.perFn[0].gainPct}%)` : d.counterexample ? ` cex: ${d.counterexample.input}` : "";
+      const extra = e.stage === "verus" ? ` ${d.verdict} (${d.verified} verified, ${d.errors} errors${d.failedFns?.length ? `: ${d.failedFns.join(",")}` : ""}) round ${d.round ?? 0}` : e.stage === "kani" ? ` ${d.verdict} ${d.solveMs}ms ${d.solver}` : e.stage === "bench" && d.perFn?.[0] ? ` best ${d.perFn[0].bestNs?.toFixed(2)}ns → cand ${d.perFn[0].candNs?.toFixed(2)}ns (${d.perFn[0].gainPct}%)` : d.counterexample ? ` cex: ${d.counterexample.input}` : "";
       return `${a}  ${e.ok ? "✓" : "✗"} ${e.stage}${e.fn ? `[${e.fn}]` : ""} ${e.ms}ms${extra}`;
     }
     case "decision": return `${a}→ ${e.action.toUpperCase()}: ${e.reason}${e.edgeCaseGap ? `\n   note: ${e.edgeCaseGap}` : ""}`;
-    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}${f.changed === false ? " (unchanged)" : ""}  ${f.evidence === "tested_only" ? "TESTED ONLY (no proof)" : `proof ${f.proofMs}ms`}`).join("\n")}`;
+    case "run_finished": return `\n══ finished: ${e.summary.outcome} — ${e.summary.reason}; ${e.summary.accepted}/${e.summary.attempts} accepted, ${e.summary.counterexamplesCaught} counterexamples caught, ${(e.summary.durationMs / 1000).toFixed(1)}s\n${e.summary.perFn.map((f) => `   ${f.fn.padEnd(14)} ${f.refNs?.toFixed(2) ?? "-"}ns → ${f.finalNs?.toFixed(2) ?? "-"}ns  x${f.speedup?.toFixed(2) ?? "-"}${f.changed === false ? " (unchanged)" : ""}  ${f.evidence === "tested_only" ? "TESTED ONLY (no proof)" : f.evidence === "unchanged" ? "" : `proof ${f.proofMs}ms`}`).join("\n")}${e.summary.llmCalls !== undefined ? `\n   model calls: ${e.summary.llmCalls}` : ""}`;
     default: return null;
   }
 }

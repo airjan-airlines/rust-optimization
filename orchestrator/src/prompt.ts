@@ -153,3 +153,210 @@ export function userPrompt(p: PromptInput): string {
   );
   return sections.join("\n\n");
 }
+
+// ---------------------------------------------------------------- Verus mode
+
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import type { VerusDetail, Violation } from "../../shared/events.ts";
+import type { VerusContext } from "./proposers/types.ts";
+
+const PROMPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../prompts");
+const readPrompt = (f: string) => {
+  try {
+    return fs.readFileSync(path.join(PROMPTS, f), "utf8");
+  } catch {
+    return "";
+  }
+};
+let verusRef: string | null = null;
+/** The Verus guide plus the vstd signature index (static, so the API can cache it). */
+export function verusReference(): string {
+  verusRef ??= `${readPrompt("verus_guide.md")}\n\n${readPrompt("vstd_index.md")}`;
+  return verusRef;
+}
+
+export const VERUS_SYSTEM_PROMPT = `You are a performance engineer who also writes machine-checked proofs in Verus.
+You optimize Rust functions, and for each optimized function you write the Verus proof that it returns
+exactly what the original returns, for every input.
+
+Every version you write is checked by machines, in this order:
+1. Guardrails: same pub fns, same signatures (including the return-value name), same requires/ensures
+   token for token, no assume/admit/external/cfg, no redefining names from the lifted reference or the
+   frozen types, no new pub items. Any hit rejects the attempt.
+2. Compile (rustc; ghost code is erased).
+3. Differential tests: ~10,000 inputs, original(x) == yours(x). A mismatch gives you the exact input.
+4. Benchmark against the current best (release, LTO). At least one function you CHANGED must be faster by
+   the required margin and no changed function may regress beyond the limit; unchanged functions are ignored.
+5. Verus: your module must verify. Each proved entry point's ensures pins its output to the spec, so a
+   successful proof means your function equals the original on EVERY input (not just the tested ones).
+
+If steps 1-4 pass but the proof fails, you get the Verus errors back and a few rounds to fix the proof
+(keep the code, fix the annotations). Write the proof together with the code from the start: loop
+invariants, decreases clauses, lemmas, bit_vector/nonlinear_arith asserts.
+
+Rules for the code itself:
+- Keep exactly the same pub fns with identical signatures. Helpers, lemmas, spec fns, consts must be private.
+- The frozen types and everything the lifted reference defines are imported for you
+  (\`use crate::types::*; use crate::vref::*;\`). Use the reference's spec fns and lemmas; do not copy or
+  redefine them. Give your own helpers and lemmas new names.
+- Verified code must avoid what Verus cannot handle (most iterator adapters, closures over iterators,
+  formatting, trait objects). Index loops, arrays, slices, integer and bit operations are all fine.
+- No I/O, no external crates, no unsafe unless the original uses it, no recursion without \`decreases\`.
+- At most 1500 lines.
+
+How to work:
+- One clear optimization idea per attempt, built on the current best version. Say it in "strategy".
+- Read the history; never repeat an idea that failed for the same reason. When a test found a failing
+  input, explain the cause in "response_to_feedback" and fix it.
+- Return the WHOLE module in "code": the \`verus! { ... }\` block with every entry point, its proof and
+  helpers, plus any tested-only functions as plain Rust outside it. No markdown fences.
+
+The rest of this message is reference material: a Verus guide and an index of vstd lemmas and specs.
+
+`;
+
+export const LIFT_SYSTEM_PROMPT = `You write Verus specifications and proofs for existing Rust code, WITHOUT changing the code.
+Your output, the "lifted reference", is the original module with ghost annotations added:
+- spec functions describing what each pub fn returns (\`pub open spec fn\`),
+- for each pub fn: a named return value and an \`ensures\` that pins every output exactly,
+  e.g. \`pub fn f(x: u64) -> (r: u64) ensures r == spec_f(x)\`, and for a \`&mut\` parameter p a clause
+  like \`p@ == spec_f_out(old(p)@, x)\`,
+- loop invariants, decreases clauses, proof blocks, asserts and lemmas so that Verus proves it.
+
+Hard rules (checked by machine):
+- The executable code must stay EXACTLY the original: rustc erases ghost code and the result is compared
+  token for token with the original. Do not reorder, rename, simplify or "fix" anything. Only add
+  annotations: ensures/requires on signatures, invariant/decreases on loops, \`proof { }\` blocks,
+  \`assert(...)\` statements, ghost variables, and new spec/proof functions.
+- Entry points (pub fns) must have NO requires: the original accepts every input.
+- Every spec and proof function must be \`pub\` (candidates import them). Names must not clash with the
+  original's items.
+- No assume, admit, external_body, assume_specification, cfg.
+- A spec may simply mirror the code (a recursive spec fn that does what the loop does is fine): what
+  matters is that it determines the output exactly. Simple, code-shaped specs are easier to prove.
+- If a function cannot be verified (unsupported std calls, strings, iterators), leave it OUTSIDE
+  \`verus! { }\` as plain Rust, unchanged; it will be checked by tests only. Prefer proving as many
+  functions as you can. Plain functions cannot be called from inside verus!, so if a proved function
+  calls a helper, the helper must be inside verus! too.
+
+File shape:
+use vstd::prelude::*;
+verus! {
+  ...spec fns, lemmas, and the proved pub fns (original code + annotations)...
+} // verus!
+...tested-only functions, verbatim...
+
+Return the whole file in "code" (no markdown fences). Put your reasoning about the specs in
+"observation", and what you changed since the last round in "response_to_feedback".
+
+The rest of this message is reference material: a Verus guide and an index of vstd lemmas and specs.
+
+`;
+
+export function verusSystemPrompt(style?: string): string {
+  return VERUS_SYSTEM_PROMPT + (style === "bold" ? BOLD_STYLE.replace("a Kani proof", "a Verus proof") : "") + "\n\n" + verusReference();
+}
+export function liftSystemPrompt(): string {
+  return LIFT_SYSTEM_PROMPT + verusReference();
+}
+
+function fmtVerus(d: VerusDetail | null | undefined): string {
+  if (!d) return "(no Verus output)";
+  const head = `Verus verdict: ${d.verdict} (${d.verified} verified, ${d.errors} errors${d.failedFns.length ? `; failing: ${d.failedFns.join(", ")}` : ""})`;
+  const msgs = d.messages.length ? d.messages.map((m) => m.text).join("\n\n") : (d.raw ?? "").slice(-4000);
+  return `${head}\n${msgs}`.slice(0, 12000);
+}
+
+function fmtViolations(v?: Violation[]): string {
+  return (v ?? []).map((x) => `- line ${x.line} [${x.rule}]: ${x.msg}`).join("\n");
+}
+
+function fmtVerusAttempt(a: AttemptRecord): string {
+  const lines = [`### Attempt ${a.attempt}: ${a.strategy || "(no strategy)"}`, `verdict: ${a.verdict}${a.failedStage ? ` (failed at: ${a.failedStage})` : ""}`, `reason: ${a.reason}`];
+  if (a.counterexample) {
+    const c = a.counterexample;
+    lines.push(`counterexample:\n  input:    ${c.input}\n  expected: ${c.expected}  (original)\n  got:      ${c.got}`);
+  }
+  if (a.feedback) lines.push(`details:\n${a.feedback.slice(0, 6000)}`);
+  return lines.join("\n");
+}
+
+export type VerusPromptInput = PromptInput & { verus: VerusContext };
+
+export function verusUserPrompt(p: VerusPromptInput): string {
+  const last = p.history[p.history.length - 1];
+  const specs = p.entries
+    .map((e) => {
+      const s = p.verus.specs[e.name];
+      return s
+        ? `- \`${e.name}\` (PROVED entry): keep signature \`${s.sig}\`\n  requires: ${s.requires.length ? s.requires.join(", ") : "(none)"}\n  ensures:  ${s.ensures.join(", ")}`
+        : `- \`${e.name}\` (TESTED ONLY: the reference has no proof; keep it plain Rust or prove it, tests decide)`;
+    })
+    .join("\n");
+  const sections = [
+    `# Attempt ${p.attempt} of ${p.maxAttempts}`,
+    `Required: a changed function at least ${p.minGainPct}% faster than the current best; no changed function more than ${p.maxRegressPct}% slower.`,
+    `## Entry points and their contracts (copy requires/ensures verbatim)\n${specs}`,
+    `## Frozen types (types.rs, imported for you; do not redefine)\n\`\`\`rust\n${p.frozenTypes.trim() || "// (none)"}\n\`\`\``,
+    `## Original module (ground truth for tests and benchmarks)\n\`\`\`rust\n${p.reference.trim()}\n\`\`\``,
+    `## Lifted reference (the original plus specs and proofs; its pub spec fns and lemmas are in scope for you)\n\`\`\`rust\n${p.verus.vref.trim()}\n\`\`\``,
+    p.bestAttempt === null
+      ? `## Current best\nThe lifted reference itself (nothing accepted yet).\n${fmtBench(p.bestBench)}`
+      : `## Current best (accepted at attempt ${p.bestAttempt}; verified)\n${fmtBench(p.bestBench)}\n\`\`\`rust\n${p.bestCode.trim()}\n\`\`\``,
+    p.history.length ? `## History (oldest first)\n${p.history.map(fmtVerusAttempt).join("\n\n")}` : `## History\nThis is the first attempt.`,
+  ];
+  if (last && last.verdict !== "accept" && last.code) {
+    sections.push(`## Your previous attempt's code (attempt ${last.attempt}, ${last.verdict})\n\`\`\`rust\n${last.code.trim()}\n\`\`\``);
+  }
+  sections.push(
+    last?.counterexample
+      ? `Fix the failure above first: the failing input must produce exactly the original's output. Then make it fast, with its proof.`
+      : last && last.verdict === "reject_slower"
+        ? `The last attempt was correct but not fast enough. Try a different idea that removes more work, with its proof.`
+        : `Propose your optimization with its Verus proof.`,
+  );
+  return sections.join("\n\n");
+}
+
+export function verusRepairPrompt(p: VerusPromptInput, r: { code: string; detail: VerusDetail | null; violations?: Violation[]; compile?: string; round: number; maxRounds: number }): string {
+  const base = verusUserPrompt(p);
+  const problem = r.violations?.length
+    ? `The guardrails rejected the repaired version:\n${fmtViolations(r.violations)}`
+    : r.compile
+      ? `The repaired version did not compile:\n${r.compile.slice(0, 6000)}`
+      : fmtVerus(r.detail);
+  return `${base}
+
+# PROOF REPAIR, round ${r.round} of ${r.maxRounds}
+Your code for this attempt already passed the differential tests and the benchmark. Only the proof is
+missing. Keep the executable code the same (changing it reruns tests and the benchmark; only do it if the
+code cannot be proved as written) and fix the annotations: invariants, decreases, asserts, lemmas.
+
+## Your candidate
+\`\`\`rust
+${r.code.trim()}
+\`\`\`
+
+## What failed
+${problem}
+
+Return the whole fixed module in "code". In "response_to_feedback", name each error and how you fixed it.`;
+}
+
+export function liftUserPrompt(p: { reference: string; frozenTypes: string; entries: EntrySpec[]; round: number; maxRounds: number; previous?: { code: string; violations?: Violation[]; detail?: VerusDetail | null } }): string {
+  const sections = [
+    `# Lift the reference into Verus (round ${p.round} of ${p.maxRounds})`,
+    `Entry points: ${p.entries.map((e) => `\`${e.signature}\``).join(", ")}`,
+    `## Frozen types (types.rs, imported for you as \`use crate::types::*;\`; do not redefine)\n\`\`\`rust\n${p.frozenTypes.trim() || "// (none)"}\n\`\`\``,
+    `## Original module (keep every executable token exactly)\n\`\`\`rust\n${p.reference.trim()}\n\`\`\``,
+  ];
+  if (p.previous) {
+    const problem = p.previous.violations?.length ? `Rejected by the checks:\n${fmtViolations(p.previous.violations)}` : fmtVerus(p.previous.detail);
+    sections.push(`## Your previous version\n\`\`\`rust\n${p.previous.code.trim()}\n\`\`\`\n\n## What failed\n${problem}\n\nFix it. If one function resists, move it outside verus! (tested only) rather than giving up on the others.`);
+  } else {
+    sections.push(`Write the lifted reference.`);
+  }
+  return sections.join("\n\n");
+}

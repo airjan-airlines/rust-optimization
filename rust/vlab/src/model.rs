@@ -183,6 +183,16 @@ pub struct Analysis {
     pub frozen: Vec<Frozen>,
     pub types_rs: String,
     pub reference_rs: String,
+    /// "verus" (default for new workspaces) or "kani".
+    #[serde(default = "default_prover")]
+    pub prover: String,
+    /// Verus mode: the lifted reference's specs and which entries are proved.
+    #[serde(default)]
+    pub verus: Option<crate::verus::VerusInfo>,
+}
+
+fn default_prover() -> String {
+    "kani".into()
 }
 
 pub const MAX_LINES: usize = 300;

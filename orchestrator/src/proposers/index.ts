@@ -9,7 +9,7 @@ export async function makeProposer(opts: RunOptions, corpusId?: string): Promise
   if (opts.proposer === "scripted") {
     const dir = corpusId ? path.join(CORPUS, corpusId) : "";
     if (!corpusId || !fs.existsSync(dir)) throw new Error("the scripted proposer needs a corpus case (it replays known_bad then known_good)");
-    return ScriptedProposer.forCorpusCase(dir);
+    return ScriptedProposer.forCorpusCase(dir, opts.prover ?? "verus");
   }
   if (opts.proposer === "openai") {
     const { OpenAIProposer } = await import("./openai.ts");

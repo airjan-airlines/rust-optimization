@@ -4,7 +4,7 @@
 import OpenAI from "openai";
 import { z } from "zod";
 import type { Proposal, RunOptions } from "../../../shared/events.ts";
-import { PROPOSAL_SCHEMA, systemPrompt, userPrompt } from "../prompt.ts";
+import { PROPOSAL_SCHEMA, systemPrompt, userPrompt, verusSystemPrompt, verusUserPrompt, verusRepairPrompt, liftSystemPrompt, liftUserPrompt } from "../prompt.ts";
 import { isFatalApiError, isTransientApiError } from "../apierr.ts";
 
 /** Waits between resends after a network failure (seconds). About 6.5 minutes in total. */
@@ -17,7 +17,7 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener("abort", () => (clearTimeout(t), reject(new Error("aborted"))), { once: true });
   });
 }
-import type { ProposeContext, Proposer } from "./types.ts";
+import type { LiftContext, ProposeContext, Proposer } from "./types.ts";
 
 export const DEFAULT_MODEL = "gpt-6-astra";
 export const DEFAULT_EFFORT = "high";
@@ -40,6 +40,7 @@ function unfence(code: string): string {
 
 export class OpenAIProposer implements Proposer {
   readonly name = "openai";
+  readonly canRepair = true;
   readonly model: string;
   private client: OpenAI;
   private effort: string;
@@ -54,6 +55,24 @@ export class OpenAIProposer implements Proposer {
   }
 
   async propose(ctx: ProposeContext): Promise<Proposal> {
+    const base = {
+      attempt: ctx.attempt,
+      maxAttempts: this.opts.maxAttempts,
+      reference: ctx.reference,
+      entries: ctx.entries,
+      frozenTypes: ctx.frozenTypes,
+      bestCode: ctx.best.code,
+      bestBench: ctx.best.bench,
+      bestAttempt: ctx.best.attempt,
+      history: ctx.history,
+      minGainPct: this.opts.minGainPct,
+      maxRegressPct: this.opts.maxRegressPct,
+    };
+    if (ctx.prover === "verus" && ctx.verus) {
+      const p = { ...base, verus: ctx.verus };
+      const input = ctx.repair ? verusRepairPrompt(p, ctx.repair) : verusUserPrompt(p);
+      return this.withRetries(ctx, verusSystemPrompt(this.opts.style), input);
+    }
     const input = userPrompt({
       attempt: ctx.attempt,
       maxAttempts: this.opts.maxAttempts,
@@ -67,12 +86,21 @@ export class OpenAIProposer implements Proposer {
       minGainPct: this.opts.minGainPct,
       maxRegressPct: this.opts.maxRegressPct,
     });
+    return this.withRetries(ctx, systemPrompt(this.opts.style), input);
+  }
+
+  async lift(ctx: LiftContext): Promise<Proposal> {
+    const input = liftUserPrompt({ reference: ctx.reference, frozenTypes: ctx.frozenTypes, entries: ctx.entries, round: ctx.round, maxRounds: ctx.maxRounds, previous: ctx.previous });
+    return this.withRetries(ctx, liftSystemPrompt(), input);
+  }
+
+  private async withRetries(ctx: { signal: AbortSignal; onThinking: (t: string) => void }, instructions: string, input: string): Promise<Proposal> {
     let lastErr: unknown;
     let badReplies = 0;
     let netFailures = 0;
     for (;;) {
       try {
-        return await this.once(ctx, input, badReplies > 0 ? lastErr : undefined);
+        return await this.once(ctx, instructions, input, badReplies > 0 ? lastErr : undefined);
       } catch (e) {
         if (ctx.signal.aborted || isFatalApiError(e)) throw e;
         lastErr = e;
@@ -96,11 +124,11 @@ export class OpenAIProposer implements Proposer {
     }
   }
 
-  private async once(ctx: ProposeContext, input: string, prevErr: unknown): Promise<Proposal> {
+  private async once(ctx: { signal: AbortSignal; onThinking: (t: string) => void }, instructions: string, input: string, prevErr: unknown): Promise<Proposal> {
     const note = prevErr ? `\n\nYour previous reply could not be used (${String((prevErr as Error).message).slice(0, 300)}). Reply again with valid JSON matching the schema.` : "";
     const req: any = {
       model: this.model,
-      instructions: systemPrompt(this.opts.style),
+      instructions,
       input: input + note,
       reasoning: { effort: this.effort, ...(this.summaries ? { summary: "auto" } : {}) },
       text: { format: { type: "json_schema", name: "proposal", strict: true, schema: PROPOSAL_SCHEMA } },

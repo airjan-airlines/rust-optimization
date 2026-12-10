@@ -13,9 +13,11 @@ const STAGE_LABEL: Record<Stage, string> = {
   proptest: "Property tests",
   bench: "Benchmark",
   kani: "Kani proof",
+  verus: "Verus proof (all inputs)",
+  lift: "Lifting the reference",
 };
 
-const unheader = (s: string) => s.replace(/^use crate::types::\*; /, "");
+const unheader = (s: string) => s.replace(/^use vstd::prelude::\*; use crate::types::\*; (use crate::vref::\*; )?/, "").replace(/^use crate::types::\*; /, "");
 
 function verdictBadge(a: AttemptState) {
   const d = a.decision;
@@ -26,7 +28,7 @@ function verdictBadge(a: AttemptState) {
     case "reject_slower":
       return <Badge tone="warn"><TrendingDown size={12} />not faster</Badge>;
     case "retry":
-      return d.failedStage === "kani" || d.failedStage === "proptest" ? <Badge tone="cex"><XOctagon size={12} />counterexample</Badge> : <Badge tone="cex"><XOctagon size={12} />{d.failedStage ? `failed: ${STAGE_LABEL[d.failedStage].toLowerCase()}` : "retry"}</Badge>;
+      return d.failedStage === "kani" || d.failedStage === "proptest" || d.failedStage === "verus" ? <Badge tone="cex"><XOctagon size={12} />counterexample</Badge> : <Badge tone="cex"><XOctagon size={12} />{d.failedStage ? `failed: ${STAGE_LABEL[d.failedStage].toLowerCase()}` : "retry"}</Badge>;
     default:
       return <Badge tone="muted">{d.action}</Badge>;
   }
@@ -213,12 +215,14 @@ function Pipeline({ a, run }: { a: AttemptState; run: RunState }) {
     { stage: "guard" },
     { stage: "compile" },
     ...(["proptest", "bench", "kani"] as Stage[]).flatMap((stage) => entries.map((e) => ({ stage, fn: e.name }))),
+    { stage: "verus" },
   ];
+  const verusMode = !!a.steps[stepKey("verus")] || run.options?.prover === "verus";
   const [open, setOpen] = useState<string | null>(null);
   const failedAt = a.decision?.failedStage;
   return (
     <div className="flex flex-col">
-      {(["guard", "compile", "proptest", "bench", "kani"] as Stage[]).map((stage) => {
+      {(["guard", "compile", "proptest", "bench", verusMode ? "verus" : "kani"] as Stage[]).map((stage) => {
         const group = rows.filter((r) => r.stage === stage);
         const steps = group.map((r) => a.steps[stepKey(r.stage, r.fn)]);
         const anyRun = steps.some(Boolean);
@@ -235,6 +239,7 @@ function Pipeline({ a, run }: { a: AttemptState; run: RunState }) {
             <div className="flex items-center gap-2.5 py-1.5">
               <StatusIcon s={status} />
               <span className={cx("text-[13px] font-medium", status === "skipped" || status === "pending" ? "text-ink-3" : "text-ink")}>{STAGE_LABEL[stage]}</span>
+              {stage === "verus" && <StepNote s={steps[0]} />}
               {stage === "proptest" && steps.find(Boolean)?.detail?.kind === "proptest" && <span className="text-[11px] text-ink-3">{(steps.find(Boolean)!.detail as { cases: number }).cases.toLocaleString()} cases</span>}
               {!perFn && anyRun && (
                 <button onClick={() => setOpen(open === stage ? null : stage)} className="text-[11px] text-ink-3 hover:text-ink-2">{open === stage ? "hide log" : "log"}</button>
@@ -273,6 +278,12 @@ function StepNote({ s }: { s?: Step }) {
   if (!s?.detail) return null;
   const d = s.detail;
   if (d.kind === "kani") return <span className={cx("text-[11px]", d.verdict === "proved" ? "text-proof" : d.verdict === "counterexample" ? "text-cex" : "text-warn")}>{d.verdict} · {d.solver}</span>;
+  if (d.kind === "verus")
+    return (
+      <span className={cx("text-[11px]", d.verdict === "proved" ? "text-proof" : "text-cex")}>
+        {d.verdict} · {d.verified} verified{d.errors ? `, ${d.errors} errors` : ""}{d.failedFns.length ? ` (${d.failedFns.join(", ")})` : ""}{d.round ? ` · repair round ${d.round}` : ""}
+      </span>
+    );
   if (d.kind === "bench" && d.perFn[0]) {
     const r = d.perFn[0];
     if (r.changed === false) return <span className="text-[11px] text-ink-3">unchanged</span>;
