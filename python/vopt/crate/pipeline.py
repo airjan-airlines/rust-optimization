@@ -364,6 +364,11 @@ class CrateRun:
         sp = vlab(args)
         if not sp.get("ok"):
             return {"ok": False, "detail": f"splice failed: {sp.get('error')}"}
+        # rustc's expansion has no comments and prettyplease formatting: put back comments that
+        # sat right above lines the candidate kept, and rustfmt if the original was rustfmt-clean.
+        out_file.write_text(restore_comments(pristine.read_text(), out_file.read_text()))
+        _rustfmt_if_clean(pristine, out_file, Path(st.repo))
+        out_file.write_text(keep_original_formatting(pristine.read_text(), out_file.read_text()))
         patch = subprocess.run(["git", "diff", "--no-index", "--", str(pristine), str(out_file)], capture_output=True, text=True).stdout
         patch = patch.replace(f"a{pristine}", f"a/{st.file}").replace(f"b{out_file}", f"b/{st.file}")
         patch = patch.replace(str(pristine), st.file).replace(str(out_file), st.file)
@@ -497,6 +502,89 @@ def _erasure_ok(r: dict) -> dict:
 def _first_fail(stages: list) -> str:
     b = next((s for s in stages if not s.get("ok")), None)
     return f"{b['stage']}: {(b.get('detail') or '')[:600]}" if b else "unknown"
+
+
+def restore_comments(original: str, new: str) -> str:
+    """Re-insert `//` comment blocks of `original` that the splice dropped: a comment block that
+    directly precedes a code line which still appears (same text, stripped) in `new`, and is not
+    already there, goes back right above that line, with that line's indentation."""
+    o = original.splitlines()
+    n = new.splitlines()
+    n_strip = [l.strip() for l in n]
+    inserts: dict[int, list[str]] = {}
+    i = 0
+    while i < len(o):
+        if o[i].strip().startswith("//"):
+            j = i
+            while j < len(o) and o[j].strip().startswith("//"):
+                j += 1
+            block = [l.strip() for l in o[i:j]]
+            if j < len(o) and o[j].strip() and block[0] not in n_strip:
+                anchor = o[j].strip()
+                hits = [k for k, l in enumerate(n_strip) if l == anchor]
+                if len(hits) == 1:
+                    k = hits[0]
+                    indent = n[k][: len(n[k]) - len(n[k].lstrip())]
+                    inserts.setdefault(k, []).extend(indent + b for b in block)
+            i = j
+        else:
+            i += 1
+    out = []
+    for k, line in enumerate(n):
+        out.extend(inserts.get(k, []))
+        out.append(line)
+    return "\n".join(out) + ("\n" if new.endswith("\n") else "")
+
+
+def keep_original_formatting(original: str, new: str) -> str:
+    """Where a changed group of lines equals the original's ignoring whitespace (the splice
+    reprints code), keep the original lines, so the patch only shows real changes."""
+    import difflib
+
+    o, n = original.splitlines(), new.splitlines()
+    sq = lambda ls: re.sub(r"\s+", "", "".join(ls))
+
+    def block(a: list[str], b: list[str]) -> list[str]:
+        """Inside a replaced block, find a window of old lines equal (ignoring whitespace) to a
+        window of new lines; keep the old text for it and recurse on both sides."""
+        if not a or not b:
+            return b
+        if sq(a) == sq(b):
+            return a
+        for p in range(min(len(a), 12), 0, -1):
+            for i in range(len(a) - p + 1):
+                target = sq(a[i : i + p])
+                if not target:
+                    continue
+                for j in range(len(b)):
+                    acc = ""
+                    for q in range(1, min(len(b) - j, 24) + 1):
+                        acc += re.sub(r"\s+", "", b[j + q - 1])
+                        if acc == target:
+                            return block(a[:i], b[:j]) + a[i : i + p] + block(a[i + p :], b[j + q :])
+                        if len(acc) >= len(target):
+                            break
+        return b
+
+    out: list[str] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=o, b=n, autojunk=False).get_opcodes():
+        out.extend(block(o[i1:i2], n[j1:j2]) if tag == "replace" else n[j1:j2])
+    return "\n".join(out) + ("\n" if new.endswith("\n") else "")
+
+
+def _rustfmt_if_clean(pristine: Path, out_file: Path, repo: Path) -> None:
+    edition = "2021"
+    try:
+        m = re.search(r'edition\s*=\s*"(\d+)"', (repo / "Cargo.toml").read_text())
+        if m:
+            edition = m.group(1)
+    except OSError:
+        pass
+    cfg = next((repo / n for n in ("rustfmt.toml", ".rustfmt.toml") if (repo / n).exists()), None)
+    args = ["rustfmt", "--edition", edition] + (["--config-path", str(cfg)] if cfg else [])
+    chk = subprocess.run(args + ["--check", str(pristine)], capture_output=True, cwd=repo)
+    if chk.returncode == 0:
+        subprocess.run(args + [str(out_file)], capture_output=True, cwd=repo)
 
 
 def _exec_lines(code: str) -> int:

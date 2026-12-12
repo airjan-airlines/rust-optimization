@@ -93,3 +93,22 @@ def test_crate_spec_needs_every_output_pinned(tmp_path: Path):
     src = "verus! {\nfn f(x: u8) -> (r: u8) ensures r >= x { x }\n}\n"
     r = _vlab_spec(tmp_path, src)
     assert not r["ok"] and any("pins output" in p for p in r["problems"])
+
+
+def test_restore_comments_puts_back_dropped_comment_above_kept_line():
+    from vopt.crate.pipeline import restore_comments
+
+    orig = "fn f() {\n    if x {\n        // why this matters\n        // (a story)\n        y = g(1);\n    }\n}\n"
+    new = "fn f() {\n    if fast { return; }\n    if x {\n        y = g(1);\n    }\n}\n"
+    out = restore_comments(orig, new)
+    assert "        // why this matters\n        // (a story)\n        y = g(1);" in out
+    assert restore_comments(orig, out) == out  # idempotent
+
+
+def test_keep_original_formatting_hides_reprint_only_changes():
+    from vopt.crate.pipeline import keep_original_formatting
+
+    orig = "fn f() {\n    let a = 1;\n    let b = if c { d } else { e };\n}\n"
+    new = "fn f() {\n    let a = 2;\n    let b = if c {\n        d\n    } else {\n        e\n    };\n}\n"
+    out = keep_original_formatting(orig, new)
+    assert "let a = 2;" in out and "    let b = if c { d } else { e };" in out
