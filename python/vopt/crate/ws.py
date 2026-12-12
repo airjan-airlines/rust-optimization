@@ -260,6 +260,26 @@ def import_vstd(lib_rs: Path) -> None:
     lib_rs.write_text("".join(lines))
 
 
+STD_SPECS = Path(__file__).with_name("std_specs.rs")
+
+
+def std_spec_names() -> list[str]:
+    """Function paths the reviewed std spec file specifies, e.g. `i64::rem_euclid`."""
+    import re as _re
+
+    return [f"{t}::{m}" for t, m in _re.findall(r"assume_specification\[<(\w+)>::(\w+)\]", STD_SPECS.read_text())]
+
+
+def install_std_specs(lib_rs: Path) -> None:
+    """Copy the reviewed std specs into the crate as `mod vopt_std_specs` (before the erasure
+    snapshot, so it is part of the baseline)."""
+    shutil.copy2(STD_SPECS, lib_rs.parent / "vopt_std_specs.rs")
+    s = lib_rs.read_text()
+    if "mod vopt_std_specs;" not in s:
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
+        lib_rs.write_text(s)
+
+
 def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False) -> State:
     run_dir.mkdir(parents=True, exist_ok=True)
     repo = run_dir / "repo"
@@ -283,6 +303,7 @@ def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = N
     if lib is None:
         raise RuntimeError(f"package `{pkg}` has no library target")
     import_vstd(Path(lib["src_path"]))
+    install_std_specs(Path(lib["src_path"]))
     st = State(
         repo_src=str(repo_src),
         repo=str(repo),

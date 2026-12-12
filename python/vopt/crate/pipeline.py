@@ -185,6 +185,7 @@ class CrateRun:
     def optimize(self) -> dict:
         st = self.st
         identity = ws.candidate_region(st) or ""
+        self._orig_exec_lines = _exec_lines(identity)
         base_bench = self.stage("bench[identity]", lambda: ws.bench(st, on_log=self.on_log("bench"), stop=self.stop), target=st.target)
         if not base_bench.get("ok"):
             return {"ok": False, "reason": "the harness benchmark does not run", "detail": base_bench.get("detail")}
@@ -259,6 +260,15 @@ class CrateRun:
             speed = f"{b['cand_ns']:.2f} ns vs original {b['orig_ns']:.2f} ns (x{1 / rel:.2f}), {gain:+.1f}% vs best"
             if rel > best_rel * (1 - min_gain / 100):
                 return self._out("REJECT_SLOWER", attempt, strategy, f"not faster than the best by {min_gain}%: {speed}", best)
+            # confirm: two more independent runs must also clear the bar (use the worst ratio)
+            for k in range(self.opts.get("confirmRuns", 2)):
+                c = self.stage(f"bench-confirm-{k + 1}", lambda: ws.bench(st, on_log=self.on_log("bench"), stop=self.stop), target=st.target, attempt=attempt)
+                if not c.get("ok"):
+                    return self._out("REJECT", attempt, strategy, "confirmation benchmark failed", best, detail=c.get("detail", ""))
+                rel = max(rel, c["cand_ns"] / c["orig_ns"])
+                if rel > best_rel * (1 - min_gain / 100):
+                    return self._out("REJECT_SLOWER", attempt, strategy, f"the gain did not hold up in a confirmation run (worst x{1 / rel:.2f}): {speed}", best)
+            speed = f"{b['cand_ns']:.2f} ns vs original {b['orig_ns']:.2f} ns; worst of 3 runs x{1 / rel:.2f}"
             v = self.stage("verus", lambda: _verdict(ws.verify(st, on_log=self.on_log("verus"), stop=self.stop)), target=st.target, attempt=attempt)
             if v.get("verdict") == "proved":
                 nb = {"code": code, "ns": orig_ns * rel, "attempt": attempt, "speedup": 1 / rel, "bench": b, "strategy": strategy, "verus": _slim(v)}
@@ -278,6 +288,11 @@ class CrateRun:
             return "guard", "\n".join(f"line {v.get('line')}: {v.get('msg')}" for v in g.get("violations", []))
         if not re.search(rf"\bfn\s+vopt_{re.escape(st.short)}\b", code):
             return "guard", f"the region must define `fn vopt_{st.short}`"
+        # Code a maintainer would merge: exec lines (proof lines excluded) at most ~3x the original + 40.
+        limit = 3 * self._orig_exec_lines + 40
+        n = _exec_lines(code)
+        if n > limit:
+            return "guard", f"the candidate has {n} lines of executable code; the limit is {limit} (3x the original + 40). Use a const table or a loop instead of spelling cases out"
         ws.set_candidate(st, code)
         s = self.stage("spec", lambda: _spec_ok(ws.spec(st, True)), target=st.target, attempt=attempt)
         if not s.get("ok"):
@@ -423,6 +438,8 @@ class CrateRun:
         res["spec"] = next((s.get("target") for s in lift["stages"] if s["stage"] == "spec"), None)
         # proved for every input, or only for inputs meeting the target's requires (callers unchecked)
         res["proofScope"] = "conditional" if (res["spec"] or {}).get("requires") else "all-inputs"
+        vblocks = ws.verus_context(st, limit=10**7)
+        res["trustedSpecs"] = [n for n in ws.std_spec_names() if re.search(rf"\.{re.escape(n.split('::')[1])}\s*\(", vblocks)]
         opt = self.optimize()
         res.update({"accepted": opt.get("ok", False), "origNs": opt.get("origNs"), "history": [h["outcome"] for h in opt.get("history", [])]})
         if opt.get("ok"):
@@ -480,6 +497,25 @@ def _erasure_ok(r: dict) -> dict:
 def _first_fail(stages: list) -> str:
     b = next((s for s in stages if not s.get("ok")), None)
     return f"{b['stage']}: {(b.get('detail') or '')[:600]}" if b else "unknown"
+
+
+def _exec_lines(code: str) -> int:
+    """Non-blank lines outside proof blocks, asserts, invariants and specs (rough, conservative)."""
+    n, depth = 0, 0
+    for line in code.splitlines():
+        t = line.strip()
+        if depth:
+            depth += t.count("{") - t.count("}")
+            continue
+        if not t or t.startswith("//"):
+            continue
+        if re.match(r"(proof\s*\{|assert\b|(pub\s+)?(open\s+|closed\s+)?(spec|proof)\s+fn\b|broadcast\b)", t):
+            depth = max(0, t.count("{") - t.count("}"))
+            continue
+        if re.match(r"(requires|ensures|invariant|decreases|recommends)\b", t):
+            continue
+        n += 1
+    return n
 
 
 def _slug(s: str) -> str:

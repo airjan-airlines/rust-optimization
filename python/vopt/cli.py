@@ -270,6 +270,8 @@ def crate_short(e: dict) -> str:
         return f"#{e.get('attempt')} → {e.get('reason', '')[:300]}"
     if t == "target_finished":
         scope = " (under its requires; callers not checked)" if e.get("proofScope") == "conditional" else ""
+        if e.get("trustedSpecs"):
+            scope += f" (trusts reviewed std specs: {', '.join(e['trustedSpecs'])})"
         return f"══ {e.get('target')}: " + (f"x{e.get('speedup')} proved{scope}" if e.get("accepted") else f"no accepted candidate ({e.get('reason') or 'see history'})")
     if t in ("run_error",):
         return f"ERROR {e.get('error')}"

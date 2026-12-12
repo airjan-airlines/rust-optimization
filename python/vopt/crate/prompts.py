@@ -5,6 +5,7 @@ import json
 
 from ..paths import PROMPTS
 from ..prompts import verus_reference
+from .ws import std_spec_names
 
 GUIDE = PROMPTS / "verus_guide.md"
 VSTD_INDEX = PROMPTS / "vstd_index.md"
@@ -69,6 +70,13 @@ Run `{check}` after edits. It prints one line per stage (spec, erasure, verus, e
 first errors. You are done when every stage is OK. Keep fixing until then. Fast inner loop:
 `{check} --only verus` or `--only erasure`.
 
+## Methods
+To lift a method without verifying the rest of its impl, move it (unchanged) into its own
+`verus! {{ impl Type {{ ... }} }}` block next to the original impl (same generics and where
+clauses); splitting an inherent impl does not change the code. The struct/enum the method uses
+must then be known to Verus: wrap its definition in `verus! {{ }}` in place (unchanged), or if
+that is impossible (fields of unsupported types) the target is UNSUITABLE.
+
 ## Hard rules (machine-checked)
 - The executable code must stay EXACTLY as it is: rustc's expansion of the whole package with ghost
   code erased is compared item by item with the original. Only add annotations: `ensures` on
@@ -87,6 +95,11 @@ first errors. You are done when every stage is OK. Keep fixing until then. Fast 
 - If the target cannot be lifted without changing its code (it uses iterator adapters, closures,
   float math, trait objects, unsupported std calls, ...), STOP EARLY and submit
   `UNSUITABLE: <reason>`. Do not spend many steps on a hopeless target.
+
+## Reviewed std specs
+The crate has a module `vopt_std_specs` with reviewed specs for std functions vstd lacks:
+{std_specs}. You may call these from verified code (read their requires in
+{std_specs_file}). You may NOT add specs there or anywhere else.
 
 ## Reference
 Verus guide: {guide}  (read it first; it is short)
@@ -114,7 +127,10 @@ exactly the same outputs for every input. So a good target is:
    intrinsics, recursion without an obvious measure, and NO `#[cfg(...)]` anywhere in the target
    or its callees (the proof would only cover this machine's target arch/features).
 3. SELF-CONTAINED: few callees, all crate-local and also liftable.
-4. HAS HEADROOM: naive loops, per-bit work, repeated computation, branches that could be
+4. HAS HEADROOM (most important): strongly prefer functions with LOOPS whose work can be cut
+   substantially (per-bit or per-byte loops that word-level tricks can replace, linear searches,
+   repeated recomputation, O(n) work that has a closed form). Straight-line functions of a few
+   operations almost never improve measurably. Other signs of headroom: naive loops, per-bit work, repeated computation, branches that could be
    branchless, data-dependent shifts, small table lookups that could be computed, or the reverse.
    Tiny one-line functions the compiler already optimizes perfectly are poor targets.
 5. TOTAL: works for every input of its types without panicking, or its panics are part of its
@@ -157,6 +173,9 @@ redundant work, branchless arithmetic, wider words (process 8 bytes as a u64), l
 table with a const-evaluable spec, or by asserting entries with `by (compute)`), loop unrolling,
 strength reduction, early exits, better bit tricks (leading_zeros, count_ones, rotate_left), and
 hoisting invariant computation. `unsafe`, SIMD intrinsics and raw pointers are not allowed.
+
+Write code a maintainer would merge: at most about 3x the original's executable lines + 40 (a
+longer candidate is rejected). Tables go in `const` arrays, not spelled-out match arms.
 
 How to work: one clear idea per attempt, built on the current best. Read the history; never repeat
 an idea that failed for the same reason. When a test found a failing input, explain the cause in
@@ -255,6 +274,8 @@ def lift_task(st, check: str) -> str:
         guide=GUIDE,
         index=VSTD_INDEX,
         facts=VERUS_FACTS,
+        std_specs=", ".join(f"`{n}`" for n in std_spec_names()) or "(none)",
+        std_specs_file=f"{st.repo}/{st.pkg_dir}/src/vopt_std_specs.rs",
     )
 
 

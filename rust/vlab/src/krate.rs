@@ -58,6 +58,21 @@ impl VisitMut for Normalize {
     }
     fn visit_item_mut(&mut self, i: &mut syn::Item) {
         syn::visit_mut::visit_item_mut(self, i);
+        // `const X: T = { e };` (a proof block erased from the initializer) is `const X: T = e;`.
+        let unwrap = |e: &mut Box<syn::Expr>| {
+            if let syn::Expr::Block(b) = &**e {
+                if b.attrs.is_empty() && b.label.is_none() && b.block.stmts.len() == 1 {
+                    if let syn::Stmt::Expr(inner, None) = &b.block.stmts[0] {
+                        *e = Box::new(inner.clone());
+                    }
+                }
+            }
+        };
+        match i {
+            syn::Item::Const(c) => unwrap(&mut c.expr),
+            syn::Item::Static(c) => unwrap(&mut c.expr),
+            _ => {}
+        }
         // Verus requires spec/proof functions to be visible; exec visibility does not change behavior.
         match i {
             syn::Item::Fn(f) => f.vis = syn::Visibility::Inherited,
@@ -74,10 +89,27 @@ impl VisitMut for Normalize {
 
 /// Key for an item: its module path plus a kind and name. Impl blocks are split into their
 /// items so a method can be compared on its own.
+/// Items that only exist because of proof code and contain nothing executable after erasure:
+/// `const _: () = ();` (from `broadcast use`) and `impl View`/`DeepView` blocks reduced to
+/// associated types (their spec fns are erased).
+fn ghost_residue(it: &syn::Item) -> bool {
+    match it {
+        syn::Item::Const(c) => c.ident == "_" && matches!(&*c.expr, syn::Expr::Tuple(t) if t.elems.is_empty()),
+        syn::Item::Impl(im) => {
+            let tr = im.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).map(|s| s.ident.to_string());
+            matches!(tr.as_deref(), Some("View") | Some("DeepView")) && im.items.iter().all(|ii| matches!(ii, syn::ImplItem::Type(_)))
+        }
+        _ => false,
+    }
+}
+
 fn collect(items: &[syn::Item], path: &str, out: &mut BTreeMap<String, String>) {
     for it in items {
         let mut it = it.clone();
         Normalize.visit_item_mut(&mut it);
+        if ghost_residue(&it) {
+            continue;
+        }
         let key = |kind: &str, name: String| format!("{path}{kind} {name}");
         match &it {
             syn::Item::Use(_) | syn::Item::ExternCrate(_) => {}
@@ -99,7 +131,13 @@ fn collect(items: &[syn::Item], path: &str, out: &mut BTreeMap<String, String>) 
                 // The impl header (where clauses, unsafe) is part of the behavior too.
                 let mut hdr = im.clone();
                 hdr.items.clear();
-                insert_unique(out, format!("{path}{head} {{header}}"), hdr.to_token_stream().to_string());
+                // Splitting an inherent impl into several blocks (to wrap one method in verus!)
+                // does not change behavior: an identical header is recorded once.
+                let hk = format!("{path}{head} {{header}}");
+                let hv = hdr.to_token_stream().to_string();
+                if out.get(&hk) != Some(&hv) {
+                    insert_unique(out, hk, hv);
+                }
                 for ii in &im.items {
                     let (k, n) = match ii {
                         syn::ImplItem::Fn(f) => ("fn", f.sig.ident.to_string()),
