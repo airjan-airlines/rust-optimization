@@ -112,3 +112,14 @@ def test_keep_original_formatting_hides_reprint_only_changes():
     new = "fn f() {\n    let a = 2;\n    let b = if c {\n        d\n    } else {\n        e\n    };\n}\n"
     out = keep_original_formatting(orig, new)
     assert "let a = 2;" in out and "    let b = if c { d } else { e };" in out
+
+
+def test_fatal_agent_errors_stop_the_run():
+    import pytest
+
+    from vopt.crate.pipeline import FatalAPIError, _check_agent
+
+    _check_agent({"exit_status": "Submitted", "error": None})
+    _check_agent({"exit_status": "TimeExceeded", "error": "took too long"})
+    with pytest.raises(FatalAPIError):
+        _check_agent({"exit_status": "RateLimitError", "error": "Your API key has reached its configured spend limit."})

@@ -152,6 +152,7 @@ class CrateRun:
             stop=self.stop,
             trajectory=traj,
         )
+        _check_agent(r)
         targets = [t for t in P.parse_json_array(r["submission"]) if isinstance(t, dict) and t.get("file") and t.get("fn")]
         self.emit("agent_finished", role="survey", exitStatus=r["exit_status"], steps=r["steps"], seconds=r["seconds"], error=r.get("error"))
         self.emit("survey_result", targets=targets)
@@ -174,6 +175,7 @@ class CrateRun:
             trajectory=self.run_dir / f"lift-{_slug(st.target)}.traj.json",
         )
         self.emit("agent_finished", role="lift", target=st.target, exitStatus=r["exit_status"], steps=r["steps"], seconds=r["seconds"], submission=r["submission"][:2000], error=r.get("error"))
+        _check_agent(r)
         if r["submission"].startswith("UNSUITABLE"):
             return {"ok": False, "unsuitable": r["submission"][:1000]}
         # never trust the agent: run the full check ourselves
@@ -464,6 +466,19 @@ class CrateRun:
 
 
 # ------------------------------------------------------------------ helpers
+
+
+FATAL_AGENT = re.compile(r"spend limit|insufficient_quota|AuthenticationError|PermissionDenied|invalid api key|api key has expired|\b401\b|\b403\b", re.I)
+
+
+class FatalAPIError(RuntimeError):
+    pass
+
+
+def _check_agent(r: dict) -> None:
+    """An agent that died on a billing/auth error did not find "nothing": stop the run."""
+    if r.get("exit_status") not in ("Submitted",) and FATAL_AGENT.search(str(r.get("error") or "")):
+        raise FatalAPIError(f"OpenAI API: {str(r.get('error'))[:300]}")
 
 
 class _Ctx:
