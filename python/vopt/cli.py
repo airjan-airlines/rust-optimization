@@ -1,0 +1,210 @@
+"""Command line: `vopt run <corpus-case|file.rs> [flags]`.
+
+Prints a readable line per event; the full event stream goes to runs/<runId>.jsonl, which the
+web UI replays.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+from typing import Optional
+
+from .paths import CORPUS, ROOT
+from .proposers import make_proposer
+from .proposers.openai_proposer import DEFAULT_EFFORT, DEFAULT_MODEL
+from .run import DEFAULT_OPTIONS, Run
+from .store import create_log, new_run_id
+from .vlab import ensure_vlab, kani_versions
+
+
+def load_dotenv(path: Path) -> None:
+    """Minimal .env loader (KEY=VALUE lines); never overrides variables already set."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip().removeprefix("export ").strip()
+        v = v.strip().strip('"').strip("'")
+        os.environ.setdefault(k, v)
+
+
+def _f2(x: Optional[float]) -> str:
+    return "-" if x is None else f"{x:.2f}"
+
+
+def short(e: dict) -> Optional[str]:
+    a = f"#{e['attempt']} " if "attempt" in e else ""
+    t = e["t"]
+    if t == "run_started":
+        return f"run {e['runId']} ({e['versions']['proposer']}, model {e['versions'].get('model')}) opts={json.dumps(e['options'])}"
+    if t == "contract_result":
+        names = ", ".join(x["name"] for x in e["entries"])
+        viol = " ".join(f"[{x['rule']}@{x['line']}]" for x in e["violations"])
+        return f"contract {'ok' if e['ok'] else 'FAILED'}: {names} {viol}"
+    if t == "setup_result":
+        v = e.get("verus")
+        if v:
+            rounds = f", {v['liftRounds']} round(s)" if v.get("liftRounds") else ""
+            return (
+                f"setup {'ok' if e['ok'] else 'FAILED'} (verus, lifted reference: {v['lifted']}{rounds}): "
+                f"proved {', '.join(v['proved']) or '-'}; tested only {', '.join(v['testedOnly']) or '-'}"
+            )
+        return f"setup {'ok' if e['ok'] else 'FAILED'}: " + " ".join(f"{d['fn']}={d['verdict']}({d.get('solveMs')}ms)" for d in e["refSanity"])
+    if t == "attempt_started":
+        return f"\n── attempt {e['attempt']}"
+    if t == "llm_proposal":
+        p = e["proposal"]
+        return f"{a}proposal: \"{p['strategy']}\" ({p['confidence']}), diff {len(e['diff'].splitlines())} lines"
+    if t == "stage_result":
+        d = e["detail"]
+        st = e["stage"]
+        if st == "verus":
+            ff = f": {','.join(d['failedFns'])}" if d.get("failedFns") else ""
+            extra = f" {d['verdict']} ({d.get('verified')} verified, {d.get('errors')} errors{ff}) round {d.get('round', 0)}"
+        elif st == "kani":
+            extra = f" {d.get('verdict')} {d.get('solveMs')}ms {d.get('solver')}"
+        elif st == "bench" and d.get("perFn"):
+            r = d["perFn"][0]
+            extra = f" best {_f2(r.get('bestNs'))}ns → cand {_f2(r.get('candNs'))}ns ({r.get('gainPct')}%)"
+        elif d.get("counterexample"):
+            extra = f" cex: {d['counterexample']['input']}"
+        elif d.get("error"):
+            extra = f" error: {str(d['error'])[:200]}"
+        else:
+            extra = ""
+        fn = f"[{e['fn']}]" if e.get("fn") else ""
+        return f"{a}  {'✓' if e['ok'] else '✗'} {st}{fn} {e['ms']}ms{extra}"
+    if t == "decision":
+        note = f"\n   note: {e['edgeCaseGap']}" if e.get("edgeCaseGap") else ""
+        return f"{a}→ {e['action'].upper()}: {e['reason']}{note}"
+    if t == "run_finished":
+        s = e["summary"]
+        lines = [
+            f"\n══ finished: {s['outcome']} — {s['reason']}; {s['accepted']}/{s['attempts']} accepted, "
+            f"{s['counterexamplesCaught']} counterexamples caught, {s['durationMs'] / 1000:.1f}s"
+        ]
+        for f in s["perFn"]:
+            ev = "TESTED ONLY (no proof)" if f.get("evidence") == "tested_only" else ("" if f.get("evidence") == "unchanged" else f"proof {f['proofMs']}ms")
+            unch = " (unchanged)" if f.get("changed") is False else ""
+            sp = "-" if f.get("speedup") is None else f"{f['speedup']:.2f}"
+            lines.append(f"   {f['fn']:<14} {_f2(f.get('refNs'))}ns → {_f2(f.get('finalNs'))}ns  x{sp}{unch}  {ev}")
+        if s.get("llmCalls") is not None:
+            lines.append(f"   model calls: {s['llmCalls']}")
+        return "\n".join(lines)
+    return None
+
+
+def _add_run_flags(p: argparse.ArgumentParser) -> None:
+    D = DEFAULT_OPTIONS
+    p.add_argument("--max-attempts", type=int, default=D["maxAttempts"], help="attempt budget [%(default)s]")
+    p.add_argument("--plateau", type=int, default=D["plateau"], help="stop after N attempts without an accept, once one was accepted; 0 = off [%(default)s]")
+    p.add_argument("--min-gain", type=float, default=D["minGainPct"], help="a changed function must improve by at least this %% [%(default)s]")
+    p.add_argument("--max-regress", type=float, default=D["maxRegressPct"], help="no changed function may regress more than this %% [%(default)s]")
+    p.add_argument("--kani-timeout", type=int, default=D["kaniTimeoutSec"], help="Kani: per harness, per solver (s) [%(default)s]")
+    p.add_argument("--cases", type=int, default=D["proptestCases"], help="property-test cases [%(default)s]")
+    p.add_argument("--proposer", default=D["proposer"], choices=["openai", "scripted"])
+    p.add_argument("--model", default=None, help=f"OpenAI model id [{DEFAULT_MODEL}]")
+    p.add_argument("--effort", default=None, help=f"reasoning effort: low|medium|high|xhigh|max [{DEFAULT_EFFORT}]")
+    p.add_argument("--temperature", type=float, default=None, help="only used with --effort none")
+    p.add_argument("--style", default=D["style"], choices=["default", "bold"])
+    p.add_argument("--prover", default=D["prover"], choices=["verus", "kani"])
+    p.add_argument("--proof-repairs", type=int, default=D["proofRepairs"], help="Verus: LLM rounds to fix a failing proof per attempt [%(default)s]")
+    p.add_argument("--lift-attempts", type=int, default=D["liftAttempts"], help="Verus: LLM rounds to lift the reference [%(default)s]")
+    p.add_argument("--verus-rlimit", type=float, default=D["verusRlimit"], help="Verus: Z3 resource limit per function [%(default)s]")
+    p.add_argument("--verus-timeout", type=int, default=D["verusTimeoutSec"], help="Verus: wall-clock limit per verification (s) [%(default)s]")
+    p.add_argument("--quiet", action="store_true")
+
+
+def options_from(a: argparse.Namespace) -> dict:
+    return {
+        **DEFAULT_OPTIONS,
+        "maxAttempts": a.max_attempts,
+        "plateau": a.plateau,
+        "minGainPct": a.min_gain,
+        "maxRegressPct": a.max_regress,
+        "kaniTimeoutSec": a.kani_timeout,
+        "proptestCases": a.cases,
+        "proposer": a.proposer,
+        "model": a.model or os.environ.get("OPENAI_MODEL") or DEFAULT_MODEL,
+        "reasoningEffort": a.effort or os.environ.get("OPENAI_EFFORT") or DEFAULT_EFFORT,
+        **({"temperature": a.temperature} if a.temperature is not None else {}),
+        "style": a.style,
+        "prover": a.prover,
+        "proofRepairs": a.proof_repairs,
+        "liftAttempts": a.lift_attempts,
+        "verusRlimit": a.verus_rlimit,
+        "verusTimeoutSec": a.verus_timeout,
+    }
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    ensure_vlab(lambda s: print(s, file=sys.stderr))
+    target = a.target
+    corpus_id: Optional[str] = None
+    if (CORPUS / target / "reference.rs").exists():
+        corpus_id = target
+        source = (CORPUS / target / "reference.rs").read_text()
+    else:
+        source = Path(target).read_text()
+    opts = options_from(a)
+    proposer = make_proposer(opts, corpus_id)
+    versions = {**kani_versions(), "model": proposer.model, "proposer": proposer.name}
+    run_id = new_run_id(corpus_id or "paste")
+    log = create_log(run_id)
+    counts: dict = {}
+
+    def on_event(e: dict) -> None:
+        log.push(e)
+        counts[e["t"]] = counts.get(e["t"], 0) + 1
+        if not a.quiet:
+            s = short(e)
+            if s:
+                print(s, flush=True)
+
+    run = Run(run_id, source, opts, proposer, versions, on_event, corpus_id)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: run.stop("interrupted"))
+    summary = run.start()
+    print(f"\nevents: {json.dumps(counts)}\nlog: runs/{run_id}.jsonl")
+    return 1 if summary["outcome"] == "error" else 0
+
+
+def cmd_check_events(a: argparse.Namespace) -> int:
+    from .events import check_event
+
+    bad = 0
+    for f in a.files:
+        for i, line in enumerate(Path(f).read_text().splitlines(), 1):
+            if not line.strip():
+                continue
+            for prob in check_event(json.loads(line)):
+                bad += 1
+                print(f"{f}:{i}: {prob}")
+    print("ok" if not bad else f"{bad} problem(s)")
+    return 1 if bad else 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    load_dotenv(ROOT / ".env")
+    ap = argparse.ArgumentParser(prog="vopt", description="Optimize Rust with an LLM; prove every change with Verus.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="optimize a pasted module (corpus case name or .rs file)")
+    r.add_argument("target")
+    _add_run_flags(r)
+    r.set_defaults(func=cmd_run)
+    c = sub.add_parser("check-events", help="check run logs against the UI event contract")
+    c.add_argument("files", nargs="+")
+    c.set_defaults(func=cmd_check_events)
+    a = ap.parse_args(argv)
+    return a.func(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

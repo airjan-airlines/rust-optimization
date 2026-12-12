@@ -1,0 +1,89 @@
+--- a/source/vstd/std_specs/nonzero.rs
++++ b/source/vstd/std_specs/nonzero.rs
+@@ -3,7 +3,9 @@
+     OrdSpec, OrdSpecImpl, PartialEqSpec, PartialEqSpecImpl, PartialOrdSpec, PartialOrdSpecImpl,
+ };
+ use super::convert::FromSpecImpl;
+-use super::ops::{BitOrSpec, BitOrSpecImpl};
++use super::ops::{
++    BitOrSpec, BitOrSpecImpl, DivAssignSpecImpl, DivSpecImpl, RemAssignSpecImpl, RemSpecImpl,
++};
+ use core::cmp::Ordering;
+ use core::num::{NonZero, ZeroablePrimitive};
+ use core::ops::BitOr;
+@@ -160,6 +162,75 @@
+     }
+ }
+ 
++// `impl Div<NonZero<T>> for T` and `impl Rem<NonZero<T>> for T` (unsigned T only):
++// "This operation rounds towards zero, truncating any fractional part of the exact result,
++// and cannot panic." / "This operation satisfies n % d == n - (n / d) * d, and cannot panic."
++macro_rules! impl_nonzero_div_rem_spec_impl {
++    ($($t:ty),*) => {
++        $(
++            verus! {
++                impl DivSpecImpl<NonZero<$t>> for $t {
++                    open spec fn obeys_div_spec() -> bool {
++                        true
++                    }
++
++                    open spec fn div_req(self, rhs: NonZero<$t>) -> bool {
++                        true
++                    }
++
++                    open spec fn div_spec(self, rhs: NonZero<$t>) -> $t {
++                        self / rhs.get()
++                    }
++                }
++
++                impl RemSpecImpl<NonZero<$t>> for $t {
++                    open spec fn obeys_rem_spec() -> bool {
++                        true
++                    }
++
++                    open spec fn rem_req(self, rhs: NonZero<$t>) -> bool {
++                        true
++                    }
++
++                    open spec fn rem_spec(self, rhs: NonZero<$t>) -> $t {
++                        self % rhs.get()
++                    }
++                }
++
++                impl DivAssignSpecImpl<NonZero<$t>> for $t {
++                    open spec fn obeys_div_assign_spec() -> bool {
++                        true
++                    }
++
++                    open spec fn div_assign_req(&self, rhs: NonZero<$t>) -> bool {
++                        true
++                    }
++
++                    open spec fn div_assign_spec(&self, rhs: NonZero<$t>) -> &Self {
++                        &(*self / rhs.get())
++                    }
++                }
++
++                impl RemAssignSpecImpl<NonZero<$t>> for $t {
++                    open spec fn obeys_rem_assign_spec() -> bool {
++                        true
++                    }
++
++                    open spec fn rem_assign_req(&self, rhs: NonZero<$t>) -> bool {
++                        true
++                    }
++
++                    open spec fn rem_assign_spec(&self, rhs: NonZero<$t>) -> &Self {
++                        &(*self % rhs.get())
++                    }
++                }
++            }
++        )*
++    };
++}
++
++impl_nonzero_div_rem_spec_impl!(u8, u16, u32, u64, u128, usize);
++
+ pub assume_specification<T: ZeroablePrimitive>[ <NonZero<T> as Clone>::clone ](
+     nz: &NonZero<T>,
+ ) -> NonZero<T>
