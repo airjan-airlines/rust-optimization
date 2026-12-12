@@ -1,0 +1,23 @@
+[project]
+name = "vopt"
+version = "0.1.0"
+description = "LLM-driven Rust optimizer with machine-checked equivalence proofs (Verus)"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.60",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+# Crate mode: the coding agent that surveys a crate and writes harnesses.
+agent = ["mini-swe-agent>=2.4"]
+
+[project.scripts]
+vopt = "vopt.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["vopt*"]

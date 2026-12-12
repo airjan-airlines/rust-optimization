@@ -1,0 +1,720 @@
+//! Crate mode: checks that run on a scratch copy of a real crate.
+//!
+//! * `snapshot` / `diff`: rustc's expansion of the whole crate in a normal build (ghost code
+//!   erased) is the executable code. Wrapping items in `verus!`, adding specs, proofs and
+//!   spec/proof functions must leave it identical; only items named with an allowed prefix
+//!   (the candidate and its helpers) may be added.
+//! * `verify`: `cargo verus verify` on the package, with the settings that let cargo reuse the
+//!   verified vstd between runs (pinned `VERUS_Z3_PATH`, identical command every time).
+//! * `guard`: banned constructs in a candidate snippet (no assumptions, no external code).
+//! * `erased`: the erased source of one function, for splicing the proved candidate back as
+//!   plain Rust.
+use crate::proc;
+use proc_macro2::TokenStream;
+use quote::ToTokens;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use syn::visit_mut::VisitMut;
+
+// ------------------------------------------------------------------ expansion
+
+/// rustc's expansion of the package's library (a normal build: ghost code is erased).
+pub fn expand(dir: &Path, pkg: &str, timeout: Duration) -> Result<syn::File, String> {
+    let o = proc::run_env(
+        "cargo",
+        &["rustc", "-p", pkg, "--lib", "-q", "--profile", "check", "--", "-Zunpretty=expanded"],
+        dir,
+        timeout,
+        false,
+        &[("RUSTC_BOOTSTRAP", "1")],
+    );
+    if o.timed_out {
+        return Err(format!("expansion timed out after {} s", timeout.as_secs()));
+    }
+    if o.status != Some(0) {
+        return Err(format!("expansion failed:\n{}", tail(&o.stderr, 6000)));
+    }
+    syn::parse_file(&o.stdout).map_err(|e| format!("could not parse rustc's expansion: {e}"))
+}
+
+struct Normalize;
+impl VisitMut for Normalize {
+    fn visit_block_mut(&mut self, b: &mut syn::Block) {
+        // Erased proof blocks and asserts leave empty blocks behind.
+        b.stmts.retain(|s| {
+            !matches!(s, syn::Stmt::Expr(syn::Expr::Block(eb), _) if eb.block.stmts.is_empty() && eb.label.is_none() && eb.attrs.is_empty())
+        });
+        syn::visit_mut::visit_block_mut(self, b);
+    }
+    fn visit_attributes_mut(&mut self, attrs: &mut Vec<syn::Attribute>) {
+        // Doc comments and Verus' internal markers differ; neither changes what runs.
+        // Everything else (inline, repr, cold, target_feature, ...) is kept and compared.
+        attrs.retain(|a| {
+            let p = a.path().to_token_stream().to_string().replace(' ', "");
+            !(p == "doc" || p.starts_with("verus") || p.starts_with("verifier") || p == "allow" || p == "expect" || p == "warn")
+        });
+    }
+    fn visit_item_mut(&mut self, i: &mut syn::Item) {
+        syn::visit_mut::visit_item_mut(self, i);
+        // `const X: T = { e };` (a proof block erased from the initializer) is `const X: T = e;`.
+        let unwrap = |e: &mut Box<syn::Expr>| {
+            if let syn::Expr::Block(b) = &**e {
+                if b.attrs.is_empty() && b.label.is_none() && b.block.stmts.len() == 1 {
+                    if let syn::Stmt::Expr(inner, None) = &b.block.stmts[0] {
+                        *e = Box::new(inner.clone());
+                    }
+                }
+            }
+        };
+        match i {
+            syn::Item::Const(c) => unwrap(&mut c.expr),
+            syn::Item::Static(c) => unwrap(&mut c.expr),
+            _ => {}
+        }
+        // Verus requires spec/proof functions to be visible; exec visibility does not change behavior.
+        match i {
+            syn::Item::Fn(f) => f.vis = syn::Visibility::Inherited,
+            syn::Item::Const(c) => c.vis = syn::Visibility::Inherited,
+            syn::Item::Static(c) => c.vis = syn::Visibility::Inherited,
+            _ => {}
+        }
+    }
+    fn visit_impl_item_fn_mut(&mut self, f: &mut syn::ImplItemFn) {
+        syn::visit_mut::visit_impl_item_fn_mut(self, f);
+        f.vis = syn::Visibility::Inherited;
+    }
+}
+
+/// Key for an item: its module path plus a kind and name. Impl blocks are split into their
+/// items so a method can be compared on its own.
+/// Items that only exist because of proof code and contain nothing executable after erasure:
+/// `const _: () = ();` (from `broadcast use`) and `impl View`/`DeepView` blocks reduced to
+/// associated types (their spec fns are erased).
+fn ghost_residue(it: &syn::Item) -> bool {
+    match it {
+        syn::Item::Const(c) => c.ident == "_" && matches!(&*c.expr, syn::Expr::Tuple(t) if t.elems.is_empty()),
+        syn::Item::Impl(im) => {
+            let tr = im.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).map(|s| s.ident.to_string());
+            matches!(tr.as_deref(), Some("View") | Some("DeepView")) && im.items.iter().all(|ii| matches!(ii, syn::ImplItem::Type(_)))
+        }
+        _ => false,
+    }
+}
+
+fn collect(items: &[syn::Item], path: &str, out: &mut BTreeMap<String, String>) {
+    for it in items {
+        let mut it = it.clone();
+        Normalize.visit_item_mut(&mut it);
+        if ghost_residue(&it) {
+            continue;
+        }
+        let key = |kind: &str, name: String| format!("{path}{kind} {name}");
+        match &it {
+            syn::Item::Use(_) | syn::Item::ExternCrate(_) => {}
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    collect(inner, &format!("{path}{}::", m.ident), out);
+                } else {
+                    out.insert(key("mod", m.ident.to_string()), String::new());
+                }
+            }
+            syn::Item::Impl(im) => {
+                let self_ty = im.self_ty.to_token_stream().to_string();
+                let tr = im.trait_.as_ref().map(|(_, p, _)| p.to_token_stream().to_string());
+                let generics = im.generics.to_token_stream().to_string();
+                let head = match &tr {
+                    Some(t) => format!("impl{generics} {t} for {self_ty}"),
+                    None => format!("impl{generics} {self_ty}"),
+                };
+                // The impl header (where clauses, unsafe) is part of the behavior too.
+                let mut hdr = im.clone();
+                hdr.items.clear();
+                // Splitting an inherent impl into several blocks (to wrap one method in verus!)
+                // does not change behavior: an identical header is recorded once.
+                let hk = format!("{path}{head} {{header}}");
+                let hv = hdr.to_token_stream().to_string();
+                if out.get(&hk) != Some(&hv) {
+                    insert_unique(out, hk, hv);
+                }
+                for ii in &im.items {
+                    let (k, n) = match ii {
+                        syn::ImplItem::Fn(f) => ("fn", f.sig.ident.to_string()),
+                        syn::ImplItem::Const(c) => ("const", c.ident.to_string()),
+                        syn::ImplItem::Type(t) => ("type", t.ident.to_string()),
+                        _ => ("item", ii.to_token_stream().to_string()),
+                    };
+                    insert_unique(out, format!("{path}{head} {k} {n}"), ii.to_token_stream().to_string());
+                }
+            }
+            other => {
+                let (kind, name) = match other {
+                    syn::Item::Fn(f) => ("fn", f.sig.ident.to_string()),
+                    syn::Item::Const(c) => ("const", c.ident.to_string()),
+                    syn::Item::Static(s) => ("static", s.ident.to_string()),
+                    syn::Item::Struct(s) => ("struct", s.ident.to_string()),
+                    syn::Item::Enum(e) => ("enum", e.ident.to_string()),
+                    syn::Item::Union(u) => ("union", u.ident.to_string()),
+                    syn::Item::Type(t) => ("type", t.ident.to_string()),
+                    syn::Item::Trait(t) => ("trait", t.ident.to_string()),
+                    syn::Item::Macro(m) => ("macro", m.ident.as_ref().map(|i| i.to_string()).unwrap_or_else(|| m.mac.path.to_token_stream().to_string())),
+                    _ => ("item", other.to_token_stream().to_string().chars().take(80).collect()),
+                };
+                insert_unique(out, key(kind, name), other.to_token_stream().to_string());
+            }
+        }
+    }
+}
+
+fn insert_unique(out: &mut BTreeMap<String, String>, k: String, v: String) {
+    let mut key = k.clone();
+    let mut n = 1;
+    while out.contains_key(&key) {
+        n += 1;
+        key = format!("{k} #{n}");
+    }
+    out.insert(key, v);
+}
+
+pub fn items_map(f: &syn::File) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    collect(&f.items, "", &mut out);
+    out
+}
+
+pub fn snapshot(dir: &Path, pkg: &str, out: &Path, timeout: Duration) -> Value {
+    match expand(dir, pkg, timeout) {
+        Err(e) => json!({ "ok": false, "error": e }),
+        Ok(f) => {
+            let m = items_map(&f);
+            match serde_json::to_string(&m).map_err(|e| e.to_string()).and_then(|s| std::fs::write(out, s).map_err(|e| e.to_string())) {
+                Ok(()) => json!({ "ok": true, "items": m.len() }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            }
+        }
+    }
+}
+
+/// Is `key` an added item the candidate may introduce? Its last path segment's name must
+/// start with one of the prefixes (fns, consts, statics; or methods in an inherent impl).
+fn allowed_addition(key: &str, prefixes: &[String]) -> bool {
+    let name = key.rsplit(' ').next().unwrap_or("");
+    let is_inherent = !key.contains(" for ");
+    let kind_ok = key.contains("fn ") || key.contains("const ") || key.contains("static ");
+    kind_ok && is_inherent && prefixes.iter().any(|p| !p.is_empty() && name.starts_with(p.as_str()))
+}
+
+pub fn diff(dir: &Path, pkg: &str, baseline: &Path, allow_prefix: &[String], timeout: Duration) -> Value {
+    let base: BTreeMap<String, String> = match std::fs::read_to_string(baseline).map_err(|e| e.to_string()).and_then(|s| serde_json::from_str(&s).map_err(|e| e.to_string())) {
+        Ok(b) => b,
+        Err(e) => return json!({ "ok": false, "error": format!("baseline: {e}") }),
+    };
+    let now = match expand(dir, pkg, timeout) {
+        Ok(f) => items_map(&f),
+        Err(e) => return json!({ "ok": false, "error": e, "diffs": [] }),
+    };
+    let mut diffs = vec![];
+    let mut added = vec![];
+    for (k, v) in &base {
+        match now.get(k) {
+            None => diffs.push(json!({ "item": k, "kind": "missing", "msg": format!("`{k}` is missing after erasing ghost code") })),
+            Some(n) if n != v => diffs.push(json!({
+                "item": k,
+                "kind": "changed",
+                "msg": format!("`{k}`: the executable code changed (only specs and proofs may be added).\n  before: {}\n  after:  {}", clip(v, 700), clip(n, 700)),
+            })),
+            _ => {}
+        }
+    }
+    for k in now.keys() {
+        if !base.contains_key(k) {
+            if allowed_addition(k, allow_prefix) {
+                added.push(k.clone());
+            } else {
+                diffs.push(json!({ "item": k, "kind": "added", "msg": format!("`{k}` is new executable code (only spec/proof items, or items named with an allowed prefix, may be added)") }));
+            }
+        }
+    }
+    json!({ "ok": diffs.is_empty(), "diffs": diffs, "added": added })
+}
+
+// ------------------------------------------------------------------ erased source of one fn
+
+/// Find a function in the expansion by `module::path::name` (free fn) or `Type::name` (method)
+/// and return its erased source, pretty-printed.
+pub fn erased(dir: &Path, pkg: &str, names: &[String], timeout: Duration) -> Value {
+    let f = match expand(dir, pkg, timeout) {
+        Ok(f) => f,
+        Err(e) => return json!({ "ok": false, "error": e }),
+    };
+    let mut found: BTreeMap<String, String> = BTreeMap::new();
+    find_fns(&f.items, "", names, &mut found);
+    let missing: Vec<&String> = names.iter().filter(|n| !found.contains_key(*n)).collect();
+    json!({ "ok": missing.is_empty(), "fns": found, "missing": missing })
+}
+
+fn unparse_fn(f: syn::ItemFn) -> String {
+    let mut f = f;
+    Normalize.visit_item_fn_mut(&mut f);
+    prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![syn::Item::Fn(f)] })
+}
+
+fn find_fns(items: &[syn::Item], path: &str, names: &[String], out: &mut BTreeMap<String, String>) {
+    for it in items {
+        match it {
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    find_fns(inner, &format!("{path}{}::", m.ident), names, out);
+                }
+            }
+            syn::Item::Fn(f) => {
+                let full = format!("{path}{}", f.sig.ident);
+                for n in names {
+                    if *n == full || (!n.contains("::") && *n == f.sig.ident.to_string()) {
+                        out.insert(n.clone(), unparse_fn(f.clone()));
+                    }
+                }
+            }
+            // helper consts/statics a candidate added (e.g. a lookup table)
+            syn::Item::Const(_) | syn::Item::Static(_) => {
+                let ident = match it {
+                    syn::Item::Const(c) => c.ident.to_string(),
+                    syn::Item::Static(c) => c.ident.to_string(),
+                    _ => unreachable!(),
+                };
+                let full = format!("{path}{ident}");
+                for n in names {
+                    if *n == full || (!n.contains("::") && *n == ident) {
+                        let mut item = it.clone();
+                        Normalize.visit_item_mut(&mut item);
+                        out.insert(n.clone(), prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![item] }));
+                    }
+                }
+            }
+            syn::Item::Impl(im) if im.trait_.is_none() => {
+                let ty = im.self_ty.to_token_stream().to_string().replace(' ', "");
+                let ty_base = ty.split('<').next().unwrap_or(&ty).to_string();
+                for ii in &im.items {
+                    if let syn::ImplItem::Fn(m) = ii {
+                        let full = format!("{path}{ty_base}::{}", m.sig.ident);
+                        let short = format!("{ty_base}::{}", m.sig.ident);
+                        for n in names {
+                            if *n == full || *n == short {
+                                let as_fn = syn::ItemFn { attrs: m.attrs.clone(), vis: m.vis.clone(), sig: m.sig.clone(), block: Box::new(m.block.clone()) };
+                                out.insert(n.clone(), unparse_fn(as_fn));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// ------------------------------------------------------------------ verify
+
+pub fn verus_dir() -> PathBuf {
+    crate::verus::verus_bin().parent().map(|p| p.to_path_buf()).unwrap_or_default()
+}
+
+/// `cargo verus verify -p PKG` with the settings that keep vstd cached across runs:
+/// VERUS_Z3_PATH pinned to the value the verus driver itself sets, and the exact same
+/// command line every time (extra verus flags change cargo's fingerprint of vstd).
+pub fn verify(dir: &Path, pkg: &str, timeout: Duration) -> Value {
+    let vd = verus_dir();
+    let cargo_verus = vd.join("cargo-verus");
+    let z3 = format!("{}/./z3", vd.display());
+    let path = format!("{}:{}", vd.display(), std::env::var("PATH").unwrap_or_default());
+    let o = proc::run_env(
+        cargo_verus.to_str().unwrap_or("cargo-verus"),
+        &["verus", "verify", "-p", pkg, "--", "--expand-errors"],
+        dir,
+        timeout,
+        true,
+        &[("VERUS_Z3_PATH", z3.as_str()), ("PATH", path.as_str())],
+    );
+    let all = format!("{}\n{}", o.stdout, o.stderr);
+    // The last "verification results" line belongs to the package (vstd's comes first when
+    // it is rebuilt).
+    let mut verified = 0u64;
+    let mut errors = 0u64;
+    let mut saw_results = false;
+    let mut rebuilt_vstd = false;
+    for l in all.lines() {
+        if let Some(rest) = l.strip_prefix("verification results:: ") {
+            if saw_results {
+                rebuilt_vstd = true;
+            }
+            saw_results = true;
+            let nums: Vec<u64> = rest.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse().ok()).collect();
+            if nums.len() >= 2 {
+                verified = nums[0];
+                errors = nums[1];
+            }
+        }
+    }
+    let messages = parse_messages(&all);
+    let verdict = if o.timed_out {
+        "timeout"
+    } else if o.status == Some(0) && errors == 0 {
+        "proved"
+    } else if saw_results && errors > 0 {
+        "failed"
+    } else {
+        "error"
+    };
+    json!({
+        "prover": "verus",
+        "module": pkg,
+        "verdict": verdict,
+        "verified": verified,
+        "errors": errors,
+        "failedFns": messages.iter().filter_map(|m| m["fn"].as_str().map(String::from)).collect::<std::collections::BTreeSet<_>>(),
+        "messages": messages,
+        "wallMs": o.ms as u64,
+        "peakRssMb": o.peak_rss_mb,
+        "outOfMemory": o.mem_killed.is_some(),
+        "rebuiltVstd": rebuilt_vstd,
+        // cargo reused an earlier successful verification of unchanged sources
+        "cached": !saw_results && o.status == Some(0),
+        "raw": tail(&all, 6000),
+    })
+}
+
+/// Error and warning blocks with their file and line (rustc/Verus diagnostic format).
+fn parse_messages(text: &str) -> Vec<Value> {
+    let mut out = vec![];
+    let mut cur: Vec<&str> = vec![];
+    let flush = |cur: &mut Vec<&str>, out: &mut Vec<Value>| {
+        if cur.is_empty() {
+            return;
+        }
+        let t = cur.join("\n");
+        let mut file = None;
+        let mut line = None;
+        for l in cur.iter() {
+            if let Some(rest) = l.trim_start().strip_prefix("--> ") {
+                let mut parts = rest.rsplitn(3, ':');
+                let _col = parts.next();
+                line = parts.next().and_then(|x| x.parse::<usize>().ok());
+                file = parts.next().map(String::from);
+                break;
+            }
+        }
+        out.push(json!({ "text": clip(&t, 2500), "file": file, "line": line, "fn": Value::Null }));
+        cur.clear();
+    };
+    for l in text.lines() {
+        if l.starts_with("error") || l.starts_with("warning") || l.starts_with("verification results") || l.trim_start().starts_with("Compiling") || l.trim_start().starts_with("Checking") || l.trim_start().starts_with("Finished") {
+            flush(&mut cur, &mut out);
+            if l.starts_with("error") && !l.starts_with("error: aborting") && !l.starts_with("error: could not compile") {
+                cur.push(l);
+            }
+        } else if !cur.is_empty() {
+            cur.push(l);
+        }
+    }
+    flush(&mut cur, &mut out);
+    out.truncate(15);
+    out
+}
+
+// ------------------------------------------------------------------ guard
+
+/// Banned constructs in a candidate snippet (Verus source). `allow_unsafe`: the original
+/// function itself uses unsafe.
+pub fn guard(src: &str, allow_unsafe: bool) -> Value {
+    let ts: TokenStream = match src.parse() {
+        Ok(t) => t,
+        Err(e) => return json!({ "ok": false, "violations": [{ "rule": "parse", "line": 1, "msg": format!("not valid Rust tokens: {e}") }] }),
+    };
+    let v = crate::verus::banned_violations(ts, allow_unsafe);
+    json!({ "ok": v.is_empty(), "violations": v })
+}
+
+fn tail(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.to_string();
+    }
+    let mut i = s.len() - n;
+    while !s.is_char_boundary(i) {
+        i += 1;
+    }
+    format!("…{}", &s[i..])
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.to_string();
+    }
+    let mut i = n;
+    while !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    format!("{}…", &s[..i])
+}
+
+// ------------------------------------------------------------------ splice
+
+/// Byte offset of a (1-based line, 0-based char column) position.
+fn offset(src: &str, lc: proc_macro2::LineColumn) -> usize {
+    let mut off = 0;
+    for (i, l) in src.split_inclusive('\n').enumerate() {
+        if i + 1 == lc.line {
+            return off + l.char_indices().nth(lc.column).map(|(b, _)| b).unwrap_or(l.len());
+        }
+        off += l.len();
+    }
+    src.len()
+}
+
+fn span_range(src: &str, s: proc_macro2::Span) -> (usize, usize) {
+    (offset(src, s.start()), offset(src, s.end()))
+}
+
+/// Locate `name` (free fn, `Type::method`, or `mod::path::fn`) in a file: (block range, whole item range).
+fn locate(src: &str, f: &syn::File, name: &str) -> Option<((usize, usize), (usize, usize))> {
+    use syn::spanned::Spanned;
+    fn walk(src: &str, items: &[syn::Item], path: &str, name: &str) -> Option<((usize, usize), (usize, usize))> {
+        for it in items {
+            match it {
+                syn::Item::Fn(fun) => {
+                    let full = format!("{path}{}", fun.sig.ident);
+                    if full == name || fun.sig.ident == name {
+                        return Some((span_range(src, fun.block.span()), span_range(src, it.span())));
+                    }
+                }
+                syn::Item::Impl(im) if im.trait_.is_none() => {
+                    let ty = im.self_ty.to_token_stream().to_string().replace(' ', "");
+                    let ty = ty.split('<').next().unwrap_or(&ty).to_string();
+                    for ii in &im.items {
+                        if let syn::ImplItem::Fn(m) = ii {
+                            if format!("{ty}::{}", m.sig.ident) == name || format!("{path}{ty}::{}", m.sig.ident) == name {
+                                return Some((span_range(src, m.block.span()), span_range(src, ii.span())));
+                            }
+                        }
+                    }
+                }
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        if let Some(r) = walk(src, inner, &format!("{path}{}::", m.ident), name) {
+                            return Some(r);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    walk(src, &f.items, "", name)
+}
+
+/// Replace the body of `name` in `file` with the body of the fn in `body_src` (plain Rust),
+/// and insert `extra` (helper items) right after the function. Everything else is untouched.
+pub fn splice(file: &Path, name: &str, body_src: &str, extra: Option<&str>, out: &Path) -> Value {
+    let src = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => return json!({ "ok": false, "error": format!("{}: {e}", file.display()) }),
+    };
+    let f = match syn::parse_file(&src) {
+        Ok(f) => f,
+        Err(e) => return json!({ "ok": false, "error": format!("parse {}: {e}", file.display()) }),
+    };
+    let body_fn: syn::ItemFn = match syn::parse_str(body_src) {
+        Ok(b) => b,
+        Err(e) => return json!({ "ok": false, "error": format!("candidate body is not a plain Rust fn: {e}") }),
+    };
+    let Some(((b0, b1), (_, i1))) = locate(&src, &f, name) else {
+        return json!({ "ok": false, "error": format!("`{name}` not found in {}", file.display()) });
+    };
+    // Re-indent the new block to the original's indentation.
+    let line_start = src[..b0].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let indent: String = src[line_start..].chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let pretty = prettyplease::unparse(&syn::File {
+        shebang: None,
+        attrs: vec![],
+        items: vec![syn::Item::Fn(syn::ItemFn { attrs: vec![], vis: syn::Visibility::Inherited, sig: body_fn.sig.clone(), block: body_fn.block.clone() })],
+    });
+    let block_txt = match pretty.find('{') {
+        Some(i) => pretty[i..].trim_end().to_string(),
+        None => return json!({ "ok": false, "error": "could not print the candidate body" }),
+    };
+    let block_txt = block_txt.lines().enumerate().map(|(k, l)| if k == 0 || l.is_empty() { l.to_string() } else { format!("{indent}{l}") }).collect::<Vec<_>>().join("\n");
+    let mut new_src = String::with_capacity(src.len() + block_txt.len());
+    new_src.push_str(&src[..b0]);
+    new_src.push_str(&block_txt);
+    new_src.push_str(&src[b1..i1]);
+    if let Some(x) = extra.filter(|x| !x.trim().is_empty()) {
+        let x = x.trim_end().lines().map(|l| if l.is_empty() { String::new() } else { format!("{indent}{l}") }).collect::<Vec<_>>().join("\n");
+        new_src.push_str("\n\n");
+        new_src.push_str(&x);
+    }
+    new_src.push_str(&src[i1..]);
+    if let Err(e) = syn::parse_file(&new_src) {
+        return json!({ "ok": false, "error": format!("spliced file does not parse: {e}") });
+    }
+    match std::fs::write(out, &new_src) {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => json!({ "ok": false, "error": e.to_string() }),
+    }
+}
+
+// ------------------------------------------------------------------ specs inside verus! blocks
+
+/// Every exec/spec/proof fn inside `verus!` blocks of a file: (`name` or `Type::name`, fn).
+fn verus_fns(src: &str) -> Result<Vec<(String, verus_syn::ItemFn)>, String> {
+    let f = syn::parse_file(src).map_err(|e| format!("parse error: {e}"))?;
+    let mut out = vec![];
+    fn from_verus(items: &[verus_syn::Item], out: &mut Vec<(String, verus_syn::ItemFn)>) {
+        for it in items {
+            match it {
+                verus_syn::Item::Fn(f) => out.push((f.sig.ident.to_string(), f.clone())),
+                verus_syn::Item::Impl(im) if im.trait_.is_none() => {
+                    let ty = im.self_ty.to_token_stream().to_string().replace(' ', "");
+                    let ty = ty.split('<').next().unwrap_or(&ty).to_string();
+                    for ii in &im.items {
+                        if let verus_syn::ImplItem::Fn(m) = ii {
+                            let as_fn = verus_syn::ItemFn { attrs: m.attrs.clone(), vis: m.vis.clone(), sig: m.sig.clone(), block: Box::new(m.block.clone()), semi_token: m.semi_token };
+                            out.push((format!("{ty}::{}", m.sig.ident), as_fn));
+                        }
+                    }
+                }
+                verus_syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        from_verus(inner, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(items: &[syn::Item], out: &mut Vec<(String, verus_syn::ItemFn)>) -> Result<(), String> {
+        for it in items {
+            match it {
+                syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => {
+                    let inner: verus_syn::File = verus_syn::parse2(m.mac.tokens.clone()).map_err(|e| format!("inside verus! (line {}): {e}", e.span().start().line))?;
+                    from_verus(&inner.items, out);
+                }
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        walk(inner, out)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    walk(&f.items, &mut out)?;
+    Ok(out)
+}
+
+fn fn_mode_exec(f: &verus_syn::ItemFn) -> bool {
+    !matches!(f.sig.mode, verus_syn::FnMode::Spec(_) | verus_syn::FnMode::SpecChecked(_) | verus_syn::FnMode::Proof(_) | verus_syn::FnMode::ProofAxiom(_))
+}
+
+/// Spec checks for crate mode on one file:
+/// * the target is inside `verus!`, has no `requires` (callers outside Verus are not checked),
+///   and its `ensures` pins every output (return value and `&mut` params/self);
+/// * if a candidate is given: same signature (up to the name), identical requires/ensures;
+/// * no banned constructs (assumptions, external code, Verus-only cfg) anywhere in the
+///   file's `verus!` blocks.
+pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: bool) -> Value {
+    let src = match std::fs::read_to_string(file) {
+        Ok(s) => s,
+        Err(e) => return json!({ "ok": false, "problems": [format!("{}: {e}", file.display())] }),
+    };
+    let fns = match verus_fns(&src) {
+        Ok(f) => f,
+        Err(e) => return json!({ "ok": false, "problems": [e] }),
+    };
+    let find = |n: &str| fns.iter().find(|(k, _)| k == n || k.rsplit("::").next() == Some(n) && !n.contains("::")).map(|x| x.1.clone());
+    let mut problems: Vec<String> = vec![];
+    // banned constructs in all verus! blocks, cfg included: Verus, the tests and the erasure
+    // check all see only this machine's configuration, so a cfg'd branch for another target
+    // (or feature set) would ship unverified and untested, and a candidate could silently drop it.
+    if let Ok(f) = syn::parse_file(&src) {
+        fn macros(items: &[syn::Item], out: &mut Vec<TokenStream>) {
+            for it in items {
+                match it {
+                    syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => out.push(m.mac.tokens.clone()),
+                    syn::Item::Mod(m) => {
+                        if let Some((_, inner)) = &m.content {
+                            macros(inner, out)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut ms = vec![];
+        macros(&f.items, &mut ms);
+        for ts in ms {
+            for v in crate::verus::banned_violations(ts, true) {
+                let j = serde_json::to_value(&v).unwrap_or_default();
+                let mut msg = j["msg"].as_str().unwrap_or("").to_string();
+                if msg.starts_with("`cfg`") || msg.starts_with("`cfg_attr`") {
+                    msg = "`cfg` inside verus!: the proof would only cover this machine's configuration (target arch, features); targets whose behavior depends on cfg are not supported".into();
+                }
+                problems.push(format!("line {}: {msg}", j["line"]));
+            }
+        }
+    }
+    let Some(t) = find(target) else {
+        return json!({ "ok": false, "problems": [format!("`{target}` is not inside a `verus!` block in {}", file.display())] });
+    };
+    if !fn_mode_exec(&t) {
+        problems.push(format!("`{target}` must stay an exec fn"));
+    }
+    let ts = crate::verus::entry_spec(&t);
+    if !ts.requires.is_empty() && !allow_requires {
+        problems.push(format!("`{target}` must not have `requires`: its callers are outside Verus, so a precondition would be an unchecked assumption (got {:?})", ts.requires));
+    }
+    match crate::verus::outputs(&t) {
+        Err(e) => problems.push(format!("`{target}`: {e}")),
+        Ok(outs) => {
+            if outs.is_empty() {
+                problems.push(format!("`{target}` has no outputs to pin (no return value and no `&mut` parameter)"));
+            }
+            for o in &outs {
+                if !ts.ensures.iter().any(|c| crate::verus::pins(c, o, &outs)) {
+                    problems.push(format!(
+                        "`{target}`: no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`, with `old(..)` for initial values of `&mut` parameters)"
+                    ));
+                }
+            }
+        }
+    }
+    for a in &t.attrs {
+        let p = a.to_token_stream().to_string();
+        if p.contains("external") || p.contains("assume") {
+            problems.push(format!("`{target}`: attribute `{p}` is not allowed"));
+        }
+    }
+    let mut cand_spec = Value::Null;
+    if let Some(c) = candidate {
+        match find(c) {
+            None => problems.push(format!("candidate `{c}` is not inside a `verus!` block")),
+            Some(cf) => {
+                let cs = crate::verus::entry_spec(&cf);
+                let rename = |s: &str, from: &str| s.replacen(&format!("fn {from}"), "fn _", 1);
+                let tn = target.rsplit("::").next().unwrap_or(target);
+                let cn = c.rsplit("::").next().unwrap_or(c);
+                if rename(&cs.sig, cn) != rename(&ts.sig, tn) {
+                    problems.push(format!("candidate signature must match `{}` (got `{}`)", ts.sig, cs.sig));
+                }
+                if cs.requires != ts.requires || cs.ensures != ts.ensures {
+                    problems.push(format!("candidate must have exactly the target's requires/ensures:\n  requires: {:?}\n  ensures:  {:?}", ts.requires, ts.ensures));
+                }
+                if !fn_mode_exec(&cf) {
+                    problems.push("candidate must be an exec fn".into());
+                }
+                cand_spec = json!(cs);
+            }
+        }
+    }
+    json!({ "ok": problems.is_empty(), "problems": problems, "target": ts, "candidate": cand_spec, "conditional": !ts.requires.is_empty() })
+}

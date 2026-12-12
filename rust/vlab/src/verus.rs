@@ -165,7 +165,7 @@ pub fn vitems(f: &verus_syn::File) -> Vec<VItem<'_>> {
         .collect()
 }
 
-fn entry_spec(f: &verus_syn::ItemFn) -> EntrySpec {
+pub(crate) fn entry_spec(f: &verus_syn::ItemFn) -> EntrySpec {
     use verus_syn::ReturnType;
     let inputs: Vec<String> = f.sig.inputs.iter().map(vtoks).collect();
     let ret = match &f.sig.output {
@@ -185,7 +185,7 @@ fn entry_spec(f: &verus_syn::ItemFn) -> EntrySpec {
 }
 
 /// Names of a function's outputs: the named return value and every `&mut` parameter.
-fn outputs(f: &verus_syn::ItemFn) -> Result<Vec<String>, String> {
+pub(crate) fn outputs(f: &verus_syn::ItemFn) -> Result<Vec<String>, String> {
     use verus_syn::{FnArgKind, ReturnType, Type};
     let mut out = vec![];
     if let ReturnType::Type(_, _, pat, ty) = &f.sig.output {
@@ -197,6 +197,11 @@ fn outputs(f: &verus_syn::ItemFn) -> Result<Vec<String>, String> {
         }
     }
     for a in &f.sig.inputs {
+        if let FnArgKind::Receiver(r) = &a.kind {
+            if r.reference.is_some() && r.mutability.is_some() {
+                out.push("self".to_string());
+            }
+        }
         if let FnArgKind::Typed(pt) = &a.kind {
             if let Type::Reference(r) = &*pt.ty {
                 if r.mutability.is_some() {
@@ -235,7 +240,7 @@ fn mentions(ts: TokenStream, name: &str) -> bool {
 
 /// `clause` has the form `LHS == RHS` where LHS is the output `o` (optionally viewed with `@`,
 /// dereferenced, or wrapped in `final(..)`) and RHS does not mention any output.
-fn pins(clause: &str, o: &str, outs: &[String]) -> bool {
+pub(crate) fn pins(clause: &str, o: &str, outs: &[String]) -> bool {
     let Ok(ts) = clause.parse::<TokenStream>() else { return false };
     let toks: Vec<TokenTree> = ts.into_iter().collect();
     // first top-level `==` that is not part of `==>` / `===` / `<==>`
@@ -429,6 +434,15 @@ fn scan_paths(src_tokens: &str, out: &mut Vec<Violation>) {
             out.push(Violation::new("banned", 1, format!("`{p}` is not allowed")));
         }
     }
+}
+
+/// Banned constructs and paths in a token stream (assumptions, external code, cfg, I/O, ...).
+pub fn banned_violations(ts: TokenStream, allow_unsafe: bool) -> Vec<Violation> {
+    let mut out = vec![];
+    let text = ts.to_string();
+    scan_banned(ts, allow_unsafe, &mut out);
+    scan_paths(&text, &mut out);
+    out
 }
 
 fn use_is_kept(u: &syn::ItemUse) -> bool {

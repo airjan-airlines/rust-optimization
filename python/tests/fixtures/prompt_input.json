@@ -1,0 +1,18 @@
+{
+  "attempt": 3, "maxAttempts": 6,
+  "reference": "pub fn f(x: u64) -> u64 { x + 1 }\n",
+  "entries": [{"name": "f", "signature": "pub fn f(x: u64) -> u64", "bounds": {"buf": 16}, "requires": ["x < 10"], "unwind": 17}],
+  "frozenTypes": "",
+  "bestCode": "pub fn f(x: u64) -> u64 { 1 + x }\n",
+  "bestBench": [{"fn": "f", "refNs": 1.2345, "bestNs": 1.0, "candNs": 0.9876, "ciPct": 1}],
+  "bestAttempt": 2,
+  "history": [
+    {"attempt": 1, "strategy": "s1", "edgeCases": ["zero", "max"], "verdict": "retry", "failedStage": "proptest", "reason": "differs", "counterexample": {"input": "x = 0", "expected": "1", "got": "2", "failedProperty": "equal"}, "code": "pub fn f(x: u64) -> u64 { x + 2 }"},
+    {"attempt": 2, "strategy": "s2", "edgeCases": [], "verdict": "accept", "reason": "ok", "code": "pub fn f(x: u64) -> u64 { 1 + x }"},
+    {"attempt": 3, "strategy": "", "edgeCases": [], "verdict": "reject_slower", "failedStage": "bench", "reason": "slow", "feedback": "- f: best 1.000 ns", "code": "pub fn f(x: u64) -> u64 { x.wrapping_add(1) }"}
+  ],
+  "minGainPct": 5, "maxRegressPct": 5,
+  "verus": {"vref": "use vstd::prelude::*;\nverus! { pub fn f(x: u64) -> (r: u64) ensures r == x + 1 { x + 1 } }", "proved": ["f"], "testedOnly": [], "specs": {"f": {"sig": "fn f (x : u64) -> (r : u64)", "requires": [], "ensures": ["r == x + 1"]}}},
+  "repair": {"code": "pub fn f(x: u64) -> u64 { x + 1 }", "detail": {"verdict": "failed", "verified": 0, "errors": 1, "failedFns": ["f"], "messages": [{"text": "postcondition not satisfied", "line": 3, "fn": "f"}]}, "round": 2, "maxRounds": 6},
+  "lift": {"reference": "pub fn f(x: u64) -> u64 { x + 1 }", "frozenTypes": "", "entries": [{"name": "f", "signature": "pub fn f(x: u64) -> u64"}], "round": 2, "maxRounds": 8, "previous": {"code": "verus!{}", "violations": [{"rule": "vref-erasure", "line": 1, "msg": "changed"}]}}
+}
