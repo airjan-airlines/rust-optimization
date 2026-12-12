@@ -276,6 +276,22 @@ fn find_fns(items: &[syn::Item], path: &str, names: &[String], out: &mut BTreeMa
                     }
                 }
             }
+            // helper consts/statics a candidate added (e.g. a lookup table)
+            syn::Item::Const(_) | syn::Item::Static(_) => {
+                let ident = match it {
+                    syn::Item::Const(c) => c.ident.to_string(),
+                    syn::Item::Static(c) => c.ident.to_string(),
+                    _ => unreachable!(),
+                };
+                let full = format!("{path}{ident}");
+                for n in names {
+                    if *n == full || (!n.contains("::") && *n == ident) {
+                        let mut item = it.clone();
+                        Normalize.visit_item_mut(&mut item);
+                        out.insert(n.clone(), prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![item] }));
+                    }
+                }
+            }
             syn::Item::Impl(im) if im.trait_.is_none() => {
                 let ty = im.self_ty.to_token_stream().to_string().replace(' ', "");
                 let ty_base = ty.split('<').next().unwrap_or(&ty).to_string();

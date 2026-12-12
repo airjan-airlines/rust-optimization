@@ -453,6 +453,10 @@ class CrateRun:
             fin = self.finalize(b)
             res["final"] = {k: v for k, v in fin.items() if k != "patch"}
             res["patch"] = fin.get("patch")
+            tests = fin.get("crateTests") or {}
+            if not fin.get("ok") or (tests.get("ran", True) and not tests.get("ok")):
+                res["accepted"] = False
+                res["reason"] = "proved and faster, but the plain-Rust patch failed: " + (fin.get("detail") or str(tests.get("summary", ""))[-600:])
         self.emit("target_finished", **{k: v for k, v in res.items() if k != "patch"}, patchLines=len((res.get("patch") or "").splitlines()))
         # restore the file so the next target starts from a clean crate
         ws.copy_file_from_src(st, t["file"], Path(st.repo))
@@ -624,7 +628,7 @@ def _fn_path(added_key: str) -> Optional[str]:
     m = re.match(r"^(.*?)impl(?:<[^>]*>)?\s+([A-Za-z0-9_]+)(?:<[^>]*>)?\s+fn\s+(\w+)", added_key)
     if m:
         return f"{m.group(2)}::{m.group(3)}"
-    m = re.match(r"^(.*?)fn\s+(\w+)$", added_key)
+    m = re.match(r"^(.*?)(?:fn|const|static)\s+(\w+)$", added_key)
     if m:
         return f"{m.group(1)}{m.group(2)}"
     return None
