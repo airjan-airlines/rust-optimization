@@ -69,6 +69,8 @@ enum Cmd {
         #[arg(long)] file: PathBuf,
         #[arg(long = "fn")] target: String,
         #[arg(long)] candidate: Option<String>,
+        /// Allow `requires` on the target (conditional proof: callers are not checked).
+        #[arg(long, default_value_t = false)] allow_requires: bool,
     },
     /// Crate mode: banned constructs in a candidate snippet.
     CrateGuard {
@@ -160,7 +162,7 @@ fn main() {
                 let extra = match extra { Some(p) => Some(read(&p)?), None => None };
                 krate::splice(&file, &name, &read(&body)?, extra.as_deref(), &out)
             }
-            Cmd::CrateSpec { file, target, candidate } => krate::spec(&file, &target, candidate.as_deref()),
+            Cmd::CrateSpec { file, target, candidate, allow_requires } => krate::spec(&file, &target, candidate.as_deref(), allow_requires),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {
                 let src = read(&paste)?;

@@ -568,7 +568,7 @@ fn fn_mode_exec(f: &verus_syn::ItemFn) -> bool {
 /// * if a candidate is given: same signature (up to the name), identical requires/ensures;
 /// * no banned constructs (assumptions, external code, Verus-only cfg) anywhere in the
 ///   file's `verus!` blocks.
-pub fn spec(file: &Path, target: &str, candidate: Option<&str>) -> Value {
+pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: bool) -> Value {
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => return json!({ "ok": false, "problems": [format!("{}: {e}", file.display())] }),
@@ -579,8 +579,9 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>) -> Value {
     };
     let find = |n: &str| fns.iter().find(|(k, _)| k == n || k.rsplit("::").next() == Some(n) && !n.contains("::")).map(|x| x.1.clone());
     let mut problems: Vec<String> = vec![];
-    // banned constructs in all verus! blocks (cfg itself is fine here: the erasure check
-    // compares the real build; Verus-only cfg names are still banned)
+    // banned constructs in all verus! blocks, cfg included: Verus, the tests and the erasure
+    // check all see only this machine's configuration, so a cfg'd branch for another target
+    // (or feature set) would ship unverified and untested, and a candidate could silently drop it.
     if let Ok(f) = syn::parse_file(&src) {
         fn macros(items: &[syn::Item], out: &mut Vec<TokenStream>) {
             for it in items {
@@ -600,9 +601,9 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>) -> Value {
         for ts in ms {
             for v in crate::verus::banned_violations(ts, true) {
                 let j = serde_json::to_value(&v).unwrap_or_default();
-                let msg = j["msg"].as_str().unwrap_or("").to_string();
+                let mut msg = j["msg"].as_str().unwrap_or("").to_string();
                 if msg.starts_with("`cfg`") || msg.starts_with("`cfg_attr`") {
-                    continue;
+                    msg = "`cfg` inside verus!: the proof would only cover this machine's configuration (target arch, features); targets whose behavior depends on cfg are not supported".into();
                 }
                 problems.push(format!("line {}: {msg}", j["line"]));
             }
@@ -615,7 +616,7 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>) -> Value {
         problems.push(format!("`{target}` must stay an exec fn"));
     }
     let ts = crate::verus::entry_spec(&t);
-    if !ts.requires.is_empty() {
+    if !ts.requires.is_empty() && !allow_requires {
         problems.push(format!("`{target}` must not have `requires`: its callers are outside Verus, so a precondition would be an unchecked assumption (got {:?})", ts.requires));
     }
     match crate::verus::outputs(&t) {
@@ -661,5 +662,5 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>) -> Value {
             }
         }
     }
-    json!({ "ok": problems.is_empty(), "problems": problems, "target": ts, "candidate": cand_spec })
+    json!({ "ok": problems.is_empty(), "problems": problems, "target": ts, "candidate": cand_spec, "conditional": !ts.requires.is_empty() })
 }

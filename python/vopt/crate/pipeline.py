@@ -127,7 +127,7 @@ class CrateRun:
 
     def setup(self) -> bool:
         self.emit("crate_run_started", repo=str(self.repo_src), pkg=self.pkg, opts=self.opts, runDir=str(self.run_dir))
-        r = self.stage("setup", lambda: {"ok": True, "state": ws.create(self.repo_src, self.pkg, self.run_dir, self.opts.get("vstdPath")).__dict__})
+        r = self.stage("setup", lambda: {"ok": True, "state": ws.create(self.repo_src, self.pkg, self.run_dir, self.opts.get("vstdPath"), bool(self.opts.get("allowRequires"))).__dict__})
         if not r["ok"]:
             return False
         self.st = ws.State.load(self.run_dir)
@@ -421,6 +421,8 @@ class CrateRun:
             return res
         res["lifted"] = True
         res["spec"] = next((s.get("target") for s in lift["stages"] if s["stage"] == "spec"), None)
+        # proved for every input, or only for inputs meeting the target's requires (callers unchecked)
+        res["proofScope"] = "conditional" if (res["spec"] or {}).get("requires") else "all-inputs"
         opt = self.optimize()
         res.update({"accepted": opt.get("ok", False), "origNs": opt.get("origNs"), "history": [h["outcome"] for h in opt.get("history", [])]})
         if opt.get("ok"):

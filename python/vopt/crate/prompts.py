@@ -56,6 +56,9 @@ Target: `{target}` in `{file}`
            //   benchmark; false: adversarial/edge inputs for the differential test (empty, max,
            //   odd lengths, extreme values). Must only produce inputs the function accepts in the
            //   crate (look at its callers), and must be cheap.
+       fn vopt_pre(x: &VoptIn) -> bool           // the target's `requires` as plain Rust
+                                                 // (`true` when it has none); vopt_gen must
+                                                 // only produce inputs where it holds
        fn vopt_orig(x: &mut VoptIn) -> VoptOut   // calls `{target}`
        fn vopt_cand(x: &mut VoptIn) -> VoptOut   // identical, but calls the `vopt_{short}` version
    VoptRng has next_u64(), below(n), edgy_u64(), bytes(n). The module has `use super::*;`. If the
@@ -72,11 +75,13 @@ first errors. You are done when every stage is OK. Keep fixing until then. Fast 
   signatures, `invariant`/`decreases` on loops, `proof {{ }}` blocks, `assert(...)`, ghost/tracked
   variables, and new spec/proof fns. Do not reorder, rename, simplify or "fix" code. Attributes and
   visibility of exec items must not change (spec/proof fns you add may be `pub`/`pub(crate)` as needed).
-- The target must have NO `requires` (its callers are outside Verus) and a named return value whose
+- {requires_rule}
+- The target must have a named return value whose
   `ensures` pins every output: `-> (r: T) ensures r == spec_{short}(args)`; for a `&mut` parameter or
   `&mut self`, a clause `*p == ...` / `self == ...` in terms of `old(..)` values.
 - Banned anywhere in verus! blocks: assume, admit, assume_specification, external_body, external,
-  verifier::external*, uninterp, axiom, Verus-only cfg (verus_keep_ghost etc.).
+  verifier::external*, uninterp, axiom, and any `cfg`/`cfg_attr` (the proof would only cover this
+  machine's target arch and features). A target that needs cfg'd items is UNSUITABLE.
 - New exec items may only be named `vopt_*`. Do not touch other files unless the target needs an
   item from them wrapped (same rules there).
 - If the target cannot be lifted without changing its code (it uses iterator adapters, closures,
@@ -106,7 +111,8 @@ exactly the same outputs for every input. So a good target is:
    casts, `if`/`match`, `while` or `for i in a..b` loops, arrays/slices/Vec indexing, simple structs.
    NOT: iterator adapters (`zip`, `map`, `fold`, `sum`, `enumerate` chains), closures, floating point
    math, generics over traits, trait objects, String/formatting, I/O, atomics, raw pointers, SIMD
-   intrinsics, recursion without an obvious measure.
+   intrinsics, recursion without an obvious measure, and NO `#[cfg(...)]` anywhere in the target
+   or its callees (the proof would only cover this machine's target arch/features).
 3. SELF-CONTAINED: few callees, all crate-local and also liftable.
 4. HAS HEADROOM: naive loops, per-bit work, repeated computation, branches that could be
    branchless, data-dependent shifts, small table lookups that could be computed, or the reverse.
@@ -227,8 +233,18 @@ def survey_task(st, n: int, extra: str = "") -> str:
     return SURVEY_TASK.format(pkg=st.pkg, pkg_dir=st.pkg_dir, repo=st.repo, n=n, extra=extra)
 
 
+NO_REQUIRES = "The target must have NO `requires` (its callers are outside Verus)."
+ALLOW_REQUIRES = (
+    "The target may have a `requires` ONLY if it is needed and true at every real call site (look at the "
+    "callers: e.g. sizes that are bounded by construction, so arithmetic cannot overflow). Keep it as weak "
+    "as possible; the result is reported as proved UNDER this precondition, and callers are not checked. "
+    "Mirror it exactly in `vopt_pre`. Prefer no `requires` when the function is total."
+)
+
+
 def lift_task(st, check: str) -> str:
     return LIFT_TASK.format(
+        requires_rule=ALLOW_REQUIRES if getattr(st, "allow_requires", False) else NO_REQUIRES,
         repo=st.repo,
         pkg=st.pkg,
         pkg_dir=st.pkg_dir,

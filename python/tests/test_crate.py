@@ -56,3 +56,40 @@ def test_format_check_and_json_array():
     assert "erasure  FAIL" in out and "x changed" in out
     assert parse_json_array('noise [{"file": "a.rs", "fn": "f"}] tail') == [{"file": "a.rs", "fn": "f"}]
     assert parse_json_array("nothing") == []
+
+
+def _vlab_spec(tmp_path: Path, src: str, *extra: str) -> dict:
+    import json
+    import subprocess
+
+    from vopt.paths import VLAB_BIN
+
+    if not Path(VLAB_BIN).exists():
+        import pytest
+
+        pytest.skip("vlab is not built")
+    f = tmp_path / "a.rs"
+    f.write_text(src)
+    out = subprocess.run([str(VLAB_BIN), "crate-spec", "--file", str(f), "--fn", "f", *extra], capture_output=True, text=True).stdout
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def test_crate_spec_rejects_cfg_inside_verus(tmp_path: Path):
+    # A candidate that keeps only this machine's cfg branch would pass Verus, tests and the
+    # erasure check here and be wrong on other targets, so cfg in verus! is never allowed.
+    src = 'verus! {\nfn f(x: u8) -> (r: u8) ensures r == x {\n    #[cfg(target_arch = "aarch64")]\n    { x }\n    #[cfg(not(target_arch = "aarch64"))]\n    { x }\n}\n}\n'
+    r = _vlab_spec(tmp_path, src)
+    assert not r["ok"] and any("cfg" in p for p in r["problems"])
+
+
+def test_crate_spec_requires_only_when_allowed(tmp_path: Path):
+    src = "verus! {\nfn f(x: u8) -> (r: u8) requires x < 10, ensures r == x + 1 { x + 1 }\n}\n"
+    assert not _vlab_spec(tmp_path, src)["ok"]
+    r = _vlab_spec(tmp_path, src, "--allow-requires")
+    assert r["ok"] and r["conditional"]
+
+
+def test_crate_spec_needs_every_output_pinned(tmp_path: Path):
+    src = "verus! {\nfn f(x: u8) -> (r: u8) ensures r >= x { x }\n}\n"
+    r = _vlab_spec(tmp_path, src)
+    assert not r["ok"] and any("pins output" in p for p in r["problems"])

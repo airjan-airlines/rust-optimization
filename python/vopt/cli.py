@@ -213,6 +213,7 @@ def cmd_crate(a: argparse.Namespace) -> int:
         "vstdPath": a.vstd_path,
         "skipCrateTests": a.skip_crate_tests,
         "surveyHint": a.survey_hint or "",
+        "allowRequires": a.allow_requires,
     }
     proposer = make_proposer(opts)
     run_id = new_run_id(f"crate-{repo.name}-{a.pkg}")
@@ -268,7 +269,8 @@ def crate_short(e: dict) -> str:
     if t == "decision":
         return f"#{e.get('attempt')} → {e.get('reason', '')[:300]}"
     if t == "target_finished":
-        return f"══ {e.get('target')}: " + (f"x{e.get('speedup')} proved" if e.get("accepted") else f"no accepted candidate ({e.get('reason') or 'see history'})")
+        scope = " (under its requires; callers not checked)" if e.get("proofScope") == "conditional" else ""
+        return f"══ {e.get('target')}: " + (f"x{e.get('speedup')} proved{scope}" if e.get("accepted") else f"no accepted candidate ({e.get('reason') or 'see history'})")
     if t in ("run_error",):
         return f"ERROR {e.get('error')}"
     return ""
@@ -311,6 +313,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     k.add_argument("--survey-steps", type=int, default=40)
     k.add_argument("--vstd-path", default=None, help="use a patched vstd (path)")
     k.add_argument("--skip-crate-tests", action="store_true")
+    k.add_argument("--allow-requires", action="store_true", help="allow a precondition on the target (reported as a conditional proof; callers are not checked)")
     k.add_argument("--model", default=os.environ.get("OPENAI_MODEL", DEFAULT_MODEL))
     k.add_argument("--effort", default="high")
     k.add_argument("--quiet", action="store_true")

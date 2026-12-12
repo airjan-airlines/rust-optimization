@@ -66,7 +66,7 @@ mod vopt_harness {
     }
 
     // vopt:harness:begin
-    // Write here (see the task): VoptIn, VoptOut, vopt_gen, vopt_orig, vopt_cand.
+    // Write here (see the task): VoptIn, VoptOut, vopt_pre, vopt_gen, vopt_orig, vopt_cand.
     // vopt:harness:end
 
     fn vopt_clip(s: String) -> String { if s.len() > 1500 { format!("{}…", &s[..1500]) } else { s } }
@@ -77,6 +77,9 @@ mod vopt_harness {
         let mut rng = VoptRng::new(0x00C0_FFEE);
         for i in 0..n {
             let x: VoptIn = vopt_gen(&mut rng, i % 2 == 0);
+            if !vopt_pre(&x) {
+                panic!("VOPT_BAD_INPUT case {i}: vopt_gen produced an input that violates the target's requires (vopt_pre): {}", vopt_clip(format!("{:?}", x)));
+            }
             let (mut a, mut b) = (x.clone(), x.clone());
             let ra: VoptOut = vopt_orig(&mut a);
             let rb: VoptOut = vopt_cand(&mut b);
@@ -157,6 +160,7 @@ class State:
     file: str = ""  # target file, relative to repo
     target: str = ""  # `name` or `Type::name`
     vstd_path: Optional[str] = None
+    allow_requires: bool = False
 
     @property
     def cand_name(self) -> str:
@@ -256,7 +260,7 @@ def import_vstd(lib_rs: Path) -> None:
     lib_rs.write_text("".join(lines))
 
 
-def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None) -> State:
+def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False) -> State:
     run_dir.mkdir(parents=True, exist_ok=True)
     repo = run_dir / "repo"
     subprocess.run(
@@ -290,6 +294,7 @@ def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = N
         baseline=str(run_dir / "baseline.json"),
         run_dir=str(run_dir),
         vstd_path=vstd_path,
+        allow_requires=allow_requires,
     )
     st.save()
     return st
@@ -324,6 +329,8 @@ def spec(st: State, with_candidate: bool) -> dict:
     args = ["crate-spec", "--file", str(st.path(st.file)), "--fn", st.target]
     if with_candidate:
         args += ["--candidate", st.cand_name]
+    if st.allow_requires:
+        args += ["--allow-requires"]
     return vlab(args)
 
 
