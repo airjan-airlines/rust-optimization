@@ -56,6 +56,20 @@ enum Cmd {
         #[arg(long = "fn")] fns: Vec<String>,
         #[arg(long, default_value_t = 900)] timeout: u64,
     },
+    /// Crate mode: replace a function's body in a plain-Rust file with a candidate's body.
+    CrateSplice {
+        #[arg(long)] file: PathBuf,
+        #[arg(long = "fn")] name: String,
+        #[arg(long)] body: PathBuf,
+        #[arg(long)] extra: Option<PathBuf>,
+        #[arg(long)] out: PathBuf,
+    },
+    /// Crate mode: spec checks on a target fn (and optionally its candidate) inside verus! blocks.
+    CrateSpec {
+        #[arg(long)] file: PathBuf,
+        #[arg(long = "fn")] target: String,
+        #[arg(long)] candidate: Option<String>,
+    },
     /// Crate mode: banned constructs in a candidate snippet.
     CrateGuard {
         #[arg(long)] file: PathBuf,
@@ -142,6 +156,11 @@ fn main() {
             Cmd::CrateDiff { dir, pkg, baseline, allow_prefix, timeout } => krate::diff(&dir, &pkg, &baseline, &allow_prefix, Duration::from_secs(timeout)),
             Cmd::CrateVerify { dir, pkg, timeout } => krate::verify(&dir, &pkg, Duration::from_secs(timeout)),
             Cmd::CrateErased { dir, pkg, fns, timeout } => krate::erased(&dir, &pkg, &fns, Duration::from_secs(timeout)),
+            Cmd::CrateSplice { file, name, body, extra, out } => {
+                let extra = match extra { Some(p) => Some(read(&p)?), None => None };
+                krate::splice(&file, &name, &read(&body)?, extra.as_deref(), &out)
+            }
+            Cmd::CrateSpec { file, target, candidate } => krate::spec(&file, &target, candidate.as_deref()),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {
                 let src = read(&paste)?;

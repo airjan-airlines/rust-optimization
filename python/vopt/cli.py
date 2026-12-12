@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from .paths import CORPUS, ROOT
+from .paths import CORPUS, ROOT, RUNS
 from .proposers import make_proposer
 from .proposers.openai_proposer import DEFAULT_EFFORT, DEFAULT_MODEL
 from .run import DEFAULT_OPTIONS, Run
@@ -191,6 +191,99 @@ def cmd_check_events(a: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def cmd_crate(a: argparse.Namespace) -> int:
+    from .crate.pipeline import CrateRun
+    from .store import RunLog
+
+    ensure_vlab(lambda s: print(s, file=sys.stderr))
+    repo = Path(a.repo).resolve()
+    opts = {
+        "model": a.model,
+        "reasoningEffort": a.effort,
+        "proposer": "openai",
+        "survey": a.survey,
+        "maxTargets": a.max_targets,
+        "attempts": a.attempts,
+        "proofRepairs": a.proof_repairs,
+        "fixRounds": a.fix_rounds,
+        "minGainPct": a.min_gain,
+        "plateau": a.plateau,
+        "liftSteps": a.lift_steps,
+        "surveySteps": a.survey_steps,
+        "vstdPath": a.vstd_path,
+        "skipCrateTests": a.skip_crate_tests,
+        "surveyHint": a.survey_hint or "",
+    }
+    proposer = make_proposer(opts)
+    run_id = new_run_id(f"crate-{repo.name}-{a.pkg}")
+    (RUNS / "crate").mkdir(parents=True, exist_ok=True)
+    log = RunLog(run_id, RUNS / "crate" / f"{run_id}.jsonl")
+    if not a.quiet:
+        log.subscribe(lambda e: (lambda s: s and print(s, flush=True))(crate_short(e)))
+    run = CrateRun(repo, a.pkg, opts, log, proposer)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: run.stop.set())
+    targets = None
+    if a.target:
+        targets = []
+        for t in a.target:
+            f, _, fn = t.partition(":")
+            targets.append({"file": f, "fn": fn})
+    summary = run.run(targets)
+    slim = {**summary, "targets": [{k: v for k, v in t.items() if k != "patch"} for t in summary.get("targets", [])]}
+    print("\n" + json.dumps(slim, indent=2)[:6000])
+    print(f"log: runs/crate/{run_id}.jsonl\nwork: {run.run_dir}")
+    return 0 if summary.get("status") != "error" else 1
+
+
+def crate_short(e: dict) -> str:
+    t = e.get("t")
+    if t == "stage_result":
+        r = e.get("result") or {}
+        extra = ""
+        if e["stage"] in ("bench", "bench[identity]") and r.get("ok"):
+            extra = f" orig {r.get('orig_ns'):.2f} ns, cand {r.get('cand_ns'):.2f} ns"
+        elif e["stage"] in ("verus", "verus-baseline"):
+            extra = f" {r.get('verdict')} ({r.get('verified')} verified, {r.get('errors')} errors)"
+        elif not r.get("ok"):
+            extra = " " + str(r.get("detail") or r.get("error") or "")[:300].replace("\n", " | ")
+        a = f"#{e['attempt']} " if e.get("attempt") else ""
+        return f"  {a}{'✓' if e['ok'] else '✗'} {e['stage']} {e['ms']}ms{extra}"
+    if t == "agent_step":
+        if e.get("kind") == "action":
+            return f"  [{e.get('role')} {e.get('step')}] $ {e.get('command', '')[:160].splitlines()[0] if e.get('command') else ''}"
+        return ""
+    if t == "agent_finished":
+        return f"  [{e.get('role')}] finished: {e.get('exitStatus')} after {e.get('steps')} steps, {e.get('seconds')} s {('— ' + e['submission'][:200]) if e.get('submission') else ''}"
+    if t == "survey_result":
+        return "survey:\n" + "\n".join(f"  - {x.get('file')}:{x.get('fn')} — {str(x.get('idea', ''))[:120]}" for x in e.get("targets", []))
+    if t == "target_started":
+        return f"\n══ target {e.get('file')}:{e.get('target')}"
+    if t == "lift_result":
+        return f"  lift: {'OK' if e.get('ok') else 'FAILED'}"
+    if t == "baseline":
+        return f"  baseline: original {e['origNs']:.2f} ns, identity {e['identityNs']:.2f} ns (noise {e['noisePct']}%)"
+    if t == "llm_proposal":
+        return f"#{e.get('attempt')} proposal{' (fix)' if e.get('fix') else ''}{' (repair %d)' % e['repairRound'] if e.get('repairRound') else ''}: {e.get('strategy', '')[:200]}"
+    if t == "decision":
+        return f"#{e.get('attempt')} → {e.get('reason', '')[:300]}"
+    if t == "target_finished":
+        return f"══ {e.get('target')}: " + (f"x{e.get('speedup')} proved" if e.get("accepted") else f"no accepted candidate ({e.get('reason') or 'see history'})")
+    if t in ("run_error",):
+        return f"ERROR {e.get('error')}"
+    return ""
+
+
+def cmd_crate_check(a: argparse.Namespace) -> int:
+    from .crate.pipeline import check, format_check
+    from .crate.ws import State
+
+    st = State.load(Path(a.run_dir))
+    res = check(st, only=a.only, quick=not a.full)
+    print(format_check(res))
+    return 0 if all(r["ok"] for r in res) else 1
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     load_dotenv(ROOT / ".env")
     ap = argparse.ArgumentParser(prog="vopt", description="Optimize Rust with an LLM; prove every change with Verus.")
@@ -202,6 +295,31 @@ def main(argv: Optional[list[str]] = None) -> int:
     c = sub.add_parser("check-events", help="check run logs against the UI event contract")
     c.add_argument("files", nargs="+")
     c.set_defaults(func=cmd_check_events)
+    k = sub.add_parser("crate", help="optimize functions inside a real crate (Verus-proved)")
+    k.add_argument("repo", help="repository root (workspace) directory")
+    k.add_argument("--pkg", required=True, help="cargo package name")
+    k.add_argument("--target", action="append", help="FILE:FN (file relative to repo; FN is name or Type::method); repeatable. Default: survey")
+    k.add_argument("--survey", type=int, default=5, help="survey: how many candidate functions to list")
+    k.add_argument("--survey-hint", default="", help="extra guidance for the survey agent")
+    k.add_argument("--max-targets", type=int, default=3)
+    k.add_argument("--attempts", type=int, default=4)
+    k.add_argument("--proof-repairs", type=int, default=3)
+    k.add_argument("--fix-rounds", type=int, default=2)
+    k.add_argument("--min-gain", type=float, default=5)
+    k.add_argument("--plateau", type=int, default=0)
+    k.add_argument("--lift-steps", type=int, default=60)
+    k.add_argument("--survey-steps", type=int, default=40)
+    k.add_argument("--vstd-path", default=None, help="use a patched vstd (path)")
+    k.add_argument("--skip-crate-tests", action="store_true")
+    k.add_argument("--model", default=os.environ.get("OPENAI_MODEL", DEFAULT_MODEL))
+    k.add_argument("--effort", default="high")
+    k.add_argument("--quiet", action="store_true")
+    k.set_defaults(func=cmd_crate)
+    cc = sub.add_parser("crate-check", help="(used by the lift agent) run the crate-mode checks")
+    cc.add_argument("run_dir")
+    cc.add_argument("--only", choices=["spec", "erasure", "verus", "equiv"])
+    cc.add_argument("--full", action="store_true", help="20,000 differential cases instead of 2,000")
+    cc.set_defaults(func=cmd_crate_check)
     a = ap.parse_args(argv)
     return a.func(a)
 
