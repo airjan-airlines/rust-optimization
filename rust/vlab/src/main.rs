@@ -5,6 +5,7 @@ mod corpus;
 mod fingerprint;
 mod gen;
 mod guard;
+mod krate;
 mod model;
 mod proc;
 mod stages;
@@ -26,6 +27,40 @@ struct Cli {
 enum Cmd {
     /// Check a paste against the input contract.
     Check { #[arg(long)] paste: PathBuf },
+    /// Crate mode: snapshot rustc's erased expansion of a package (the executable code).
+    CrateSnapshot {
+        #[arg(long)] dir: PathBuf,
+        #[arg(long)] pkg: String,
+        #[arg(long)] out: PathBuf,
+        #[arg(long, default_value_t = 900)] timeout: u64,
+    },
+    /// Crate mode: compare the erased expansion against a snapshot (only specs/proofs and
+    /// items named with an allowed prefix may differ).
+    CrateDiff {
+        #[arg(long)] dir: PathBuf,
+        #[arg(long)] pkg: String,
+        #[arg(long)] baseline: PathBuf,
+        #[arg(long = "allow-prefix")] allow_prefix: Vec<String>,
+        #[arg(long, default_value_t = 900)] timeout: u64,
+    },
+    /// Crate mode: `cargo verus verify -p PKG` with vstd caching settings.
+    CrateVerify {
+        #[arg(long)] dir: PathBuf,
+        #[arg(long)] pkg: String,
+        #[arg(long, default_value_t = 900)] timeout: u64,
+    },
+    /// Crate mode: erased source of functions (`path::to::fn` or `Type::method`).
+    CrateErased {
+        #[arg(long)] dir: PathBuf,
+        #[arg(long)] pkg: String,
+        #[arg(long = "fn")] fns: Vec<String>,
+        #[arg(long, default_value_t = 900)] timeout: u64,
+    },
+    /// Crate mode: banned constructs in a candidate snippet.
+    CrateGuard {
+        #[arg(long)] file: PathBuf,
+        #[arg(long, default_value_t = false)] allow_unsafe: bool,
+    },
     /// Generate a workspace from a paste.
     Gen {
         #[arg(long)] paste: PathBuf,
@@ -103,6 +138,11 @@ fn main() {
                     "violations": r.violations,
                 })
             }
+            Cmd::CrateSnapshot { dir, pkg, out, timeout } => krate::snapshot(&dir, &pkg, &out, Duration::from_secs(timeout)),
+            Cmd::CrateDiff { dir, pkg, baseline, allow_prefix, timeout } => krate::diff(&dir, &pkg, &baseline, &allow_prefix, Duration::from_secs(timeout)),
+            Cmd::CrateVerify { dir, pkg, timeout } => krate::verify(&dir, &pkg, Duration::from_secs(timeout)),
+            Cmd::CrateErased { dir, pkg, fns, timeout } => krate::erased(&dir, &pkg, &fns, Duration::from_secs(timeout)),
+            Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {
                 let src = read(&paste)?;
                 let r = contract::check_paste(&src);

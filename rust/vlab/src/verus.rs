@@ -431,6 +431,15 @@ fn scan_paths(src_tokens: &str, out: &mut Vec<Violation>) {
     }
 }
 
+/// Banned constructs and paths in a token stream (assumptions, external code, cfg, I/O, ...).
+pub fn banned_violations(ts: TokenStream, allow_unsafe: bool) -> Vec<Violation> {
+    let mut out = vec![];
+    let text = ts.to_string();
+    scan_banned(ts, allow_unsafe, &mut out);
+    scan_paths(&text, &mut out);
+    out
+}
+
 fn use_is_kept(u: &syn::ItemUse) -> bool {
     let s = u.tree.to_token_stream().to_string().replace(' ', "");
     s.starts_with("vstd::") && s != "vstd::prelude::*" && !s.contains(" as ") && !s.contains("as")
