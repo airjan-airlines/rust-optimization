@@ -6,6 +6,30 @@ Write anything else under **Your notes**. Then tell me "read the decisions file"
 
 ---
 
+## Status (updated 2026-12-16): what is built and what isn't
+
+| Decision you picked | Status |
+|---|---|
+| B1-b: prove inside the real crate, on a scratch copy, caching fixed | **Built.** Unchanged reruns about 0.5 s, edits about 0.6–1.5 s. |
+| B1-c: extraction as a fallback | **Not built.** All 13 packages we tried built on Verus's Rust version, so it was never needed. |
+| B2-a: mark unprovable functions "tested-only" | **Not built.** A function that can't be proved is skipped (reported UNSUITABLE), not kept as tested-only. |
+| B2-e: human-reviewed std spec file | **Built** (`python/vopt/crate/std_specs.rs`, one spec so far: `i64::rem_euclid`). Each result lists the reviewed specs its proof relied on. |
+| B2-d: upstream NonZero division fix | **Drafted** (`docs/upstream/vstd-nonzero-div-rem.md`); you're submitting it. Re-tested: still needed, `x / nonzero` is still rejected. |
+| B3-a: freeze atomics, prove the pure parts | **Partly.** The survey avoids functions whose outputs depend on atomics. Pulling the pure arithmetic out from between atomic operations is not built. |
+| B3-d: Loom / stress tests | **Not built.** |
+| B4-c: mini-swe-agent | **Built**, for the survey and the lift. |
+| rust-analyzer as a navigation tool | **Not built**; the agent uses ripgrep, sed and cargo. |
+| ripgrep | **Built.** |
+| B5: Python, OpenAI only | **Built** (`python/vopt`). Crate mode has the CLI and JSONL logs; streaming crate runs to the React UI is not built. |
+| C: try all the targets plus one AI library | **Done**: rust-dos (gus, soundblaster, mt32, nuked-opl3), wie (core-arm, util), Firewheel, opool, qdrant. systemless was not surveyed (OpenAI spend limit). |
+
+**Claims re-checked against Verus (2026-12-16, `spike/verus_support/`):**
+- **Still true:** B1's caching fix; B2's NonZero gap; B3's point that an atomic `load` tells Verus nothing about the value.
+- **Wrong:** the pipeline's prompts said iterator chains, closures and trait-generic code weren't supported. They are: `zip`, `map`, `fold`, `enumerate`, `filter`, `chunks` and the rest all prove. Fixed in the prompts. This likely cost us qdrant's hot loops.
+
+---
+
+
 ## B1. Running Verus inside the real crate: the 25–40 s slowdown was a caching bug, now fixed
 
 ### What I got wrong earlier

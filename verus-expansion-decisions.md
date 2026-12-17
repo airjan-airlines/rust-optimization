@@ -14,6 +14,25 @@ Each section has a ★ on the option I'd pick, with the reason.
 
 ---
 
+## Status (updated 2026-12-16): your picks, what exists, what I'm building now
+
+Nothing in this file is built yet except the pieces the single-function pipeline already had. Building now, on branch `verus-region`, are your picks:
+
+| Your pick | Exists today? | Building now |
+|---|---|---|
+| E1-c: free edits, proved at the boundary | No (one function only) | Yes |
+| E2-a: tool computes the boundary; "try anyway" when it's big, and the agent is told to make one change at a time | The changed-item diff exists; boundary walk doesn't | Yes |
+| E3-b: private type changes with a mapping proof (conservative: see whether the agent can do it) | No | Allowed and logged; we'll see if it succeeds |
+| E4-a/c: the agent writes whatever specs it needs (all functions, or just the boundary) | Specs are per function today | Yes (agent's choice) |
+| E5-b with E5-a fallback; E5-c later | E5-a exists | E5-b (crate's own benches) yes; E5-c noted as future |
+| E7-b + E7-d hybrid | No | Yes; see the new finding in E7: most iterator code needs no rewrite |
+| E8: tests/benches read-only, boundary signatures fixed, outside code unchanged, specs frozen before optimizing; no review agent | "Outside unchanged" exists (erasure diff) | Yes |
+| E9-a: one agent does everything | The lift agent exists | Yes |
+| E10-a: survey agent picks targets; profiling later | Exists | Reused |
+| E6 floats | No | Later (you're researching; see the finding in E6) |
+
+---
+
 ## E1. How much may the agent change?
 
 - [ ] **a) One function (today).**
@@ -22,12 +41,14 @@ Each section has a ★ on the option I'd pick, with the reason.
 - [ ] **b) One entry function plus everything it calls.** We pick the entry; the agent may rewrite anything below it.
   - Pros: a single proof statement; bigger rewrites possible.
   - Cons: we have to guess the right entry up front. The best change might reach outside that tree.
-- [ ] **c) Anything (★).** The agent edits freely; the tool computes the boundary afterward (see E2) and proves old = new there.
+- [X] **c) Anything (★).** The agent edits freely; the tool computes the boundary afterward (see E2) and proves old = new there.
   - Pros: matches how a person optimizes; no guessing up front.
   - Cons: the boundary can come out huge (see E2); more Verus work per attempt.
   - Why ★: you asked for exactly this, and nothing else in the pipeline gets in the way.
 
 **Your notes:**
+- If we go with E1: b, wouldnt we basically have to go through every entroy point and optimize it that way? 
+- Is doing that comparable better or worse than E1: c in terms of proof size and work? 
 
 ---
 
@@ -35,7 +56,7 @@ Each section has a ★ on the option I'd pick, with the reason.
 
 The boundary is the functions that **did not change but call something that did**, plus **public functions that changed**. Nothing outside the boundary can tell anything happened.
 
-- [ ] **a) The tool computes it (★).** We already diff every item in the crate before and after; that gives the changed set. Then we walk callers upward using rust-analyzer's call hierarchy (or rustc's own call graph).
+- [X] **a) The tool computes it (★).** We already diff every item in the crate before and after; that gives the changed set. Then we walk callers upward using rust-analyzer's call hierarchy (or rustc's own call graph).
   - Pros: mechanical; the agent can't game it.
   - Cons: traits, `dyn`, closures and function pointers blur the call graph. We'd have to be conservative ("anything that *might* call it"), which makes the boundary bigger.
 - [ ] **b) The agent declares the boundary; the tool checks it.**
@@ -47,9 +68,10 @@ The boundary is the functions that **did not change but call something that did*
 
 **Also decide:** what happens when the boundary turns out bigger than N functions?
 - [ ] **Reject the attempt** and tell the agent to make a smaller change (★, N = 10 to start).
-- [ ] **Try anyway.**
+- [X] **Try anyway.**
 
 **Your notes:**
+I think for the second question (> n functions), the agent should be instructued to make one change at a time when possible. Like don't do like 10 seperate optizmizations to things that don't need to be optimized together. If its changing 10 functions at once it should be because its doing something that needs those 10 to be done together.
 
 ---
 
@@ -60,7 +82,7 @@ This is where the biggest wins come from: better layouts and cached values. It's
 - [ ] **a) No type changes.** Only function bodies and signatures of private helpers may change.
   - Pros: proofs stay simple (same values in, same values out).
   - Cons: rules out caches, layout changes, and precomputed fields.
-- [ ] **b) Private types only, with a mapping proof (★).** If a type that isn't visible outside its module changes, the agent writes a function mapping new → old ("this new struct means this old one"). It then proves each boundary operation matches under that mapping.
+- [X] **b) Private types only, with a mapping proof (★).** If a type that isn't visible outside its module changes, the agent writes a function mapping new → old ("this new struct means this old one"). It then proves each boundary operation matches under that mapping.
   - Pros: unlocks the big wins; privacy keeps the boundary contained (only that module's functions can touch the type).
   - Cons: the mapping proof is real work for the model. Expect more failed attempts.
 - [ ] **c) Any type, including public ones.**
@@ -68,6 +90,7 @@ This is where the biggest wins come from: better layouts and cached values. It's
   - Cons: a public type change alters the crate's API, so it's no longer a drop-in patch. Every caller in every downstream crate would be affected.
 
 **Your notes:**
+- Be conservative here. I woulud want to see whether the agent can actually do things tlike in B or if it jsut fails.  
 
 ---
 
@@ -75,13 +98,13 @@ This is where the biggest wins come from: better layouts and cached values. It's
 
 To prove "old boundary = new boundary", Verus needs to know what the **old** helper functions do too, not just the new ones.
 
-- [ ] **a) The agent writes a spec for every function in the region.**
+- [X] **a) The agent writes a spec for every function in the region.**
   - Pros: flexible.
   - Cons: the work grows with the region size; more places to make mistakes.
 - [ ] **b) The tool generates specs mechanically for simple pure functions; the agent writes the rest (★).** A function with no loops and no `&mut` can be copied almost word for word into a Verus `spec fn`.
   - Pros: removes most of the boring work, and mechanical copies can't be wrong in a way that helps cheating.
   - Cons: I have to build the translator. It only covers simple functions; loops still need the agent.
-- [ ] **c) Only the boundary gets a spec; the agent proves the insides however it likes.**
+- [X] **c) Only the boundary gets a spec; the agent proves the insides however it likes.**
   - Pros: the least spec writing.
   - Cons: in practice Verus still needs facts about each helper it calls, so the agent ends up writing them anyway. Not really an option on its own.
 
@@ -93,10 +116,10 @@ To prove "old boundary = new boundary", Verus needs to know what the **old** hel
 
 With one function, a microbenchmark was enough. A multi-function change has to be measured where it matters.
 
-- [ ] **a) Microbenchmark each boundary function on generated inputs (today's method).**
+- [X] **a) Microbenchmark each boundary function on generated inputs (today's method).**
   - Pros: precise; works for any crate.
   - Cons: generated inputs may not look like real use. A change that's faster on random inputs could be slower on real ones.
-- [ ] **b) Use the crate's own benchmarks** (`cargo bench`, criterion) when it has them (★, with (a) as fallback).
+- [X] **b) Use the crate's own benchmarks** (`cargo bench`, criterion) when it has them (★, with (a) as fallback).
   - Pros: the maintainers' own idea of what matters, which makes the result very convincing in a PR or tweet.
   - Cons: many small crates have none. Real benchmarks are slower and noisier.
 - [ ] **c) The agent writes a realistic workload benchmark.**
@@ -107,7 +130,7 @@ With one function, a microbenchmark was enough. A multi-function change has to b
   - Cons: a per-repo setup each time; slow.
 
 **Your notes:**
-
+- B fallback to A right now. mark C as something we need to do in the future
 ---
 
 ## E6. Floats
@@ -128,6 +151,10 @@ Rust float math is deterministic on a given machine, but Verus has almost no sup
   - Cons: not a proof. It weakens the whole pitch if it's mixed in with proved results.
 
 **Your notes:**
+- will do more research here and we can deal with it later
+---
+
+**Finding (tested 2026-12-16):** vstd deliberately describes float `+ - * /` as a *relation*, not a function, because Rust doesn't guarantee which NaN bit pattern a float op produces. So even `x * y` computed twice is **not** provably equal (`spike/verus_support/float_eq*.rs`). E6-b would therefore need one extra trusted assumption: float ops are deterministic, with NaNs compared as "both NaN". That's a reviewable one-liner per op, but it is trust.
 
 ---
 
@@ -138,17 +165,21 @@ The bigger the region, the more likely it contains one of these.
 - [ ] **a) Reject the attempt.**
   - Pros: simple; always sound.
   - Cons: will block most multi-function changes in real code.
-- [ ] **b) The agent first rewrites it into a supported form (`iter().zip()` → index loop) and proves that rewrite too (★).** The rewrite only lives in the proof copy; the patch keeps whichever version is faster.
+- [X] **b) The agent first rewrites it into a supported form (`iter().zip()` → index loop) and proves that rewrite too (★).** The rewrite only lives in the proof copy; the patch keeps whichever version is faster.
   - Pros: sound; the model is good at this kind of mechanical rewrite.
   - Cons: more steps per attempt; some things (I/O, `dyn`) can't be rewritten away.
 - [ ] **c) Add more hand-reviewed std specs** (like `rem_euclid`) as gaps come up.
   - Pros: each one unlocks many functions.
   - Cons: each is a trusted assumption that has to be reviewed. Results must keep saying "trusts reviewed specs: …".
-- [ ] **d) Treat unsupported helpers as black boxes**, as long as old and new call them with the same arguments in the same order.
+- [X] **d) Treat unsupported helpers as black boxes**, as long as old and new call them with the same arguments in the same order.
   - Pros: covers I/O and callbacks.
   - Cons: only works if the change doesn't touch how those helpers are called.
 
 **Your notes:**
+- We should do a hybrid approach of b and d which should let us rewrite whats needed then also treat the unsupported shit as black box. Can we somehow prove that the rewrite . 
+---
+
+**Finding (tested 2026-12-16), which answers your question:** most iterator code doesn't need a rewrite at all. Verus proves `zip`, `enumerate`, `map`/`fold`/`filter` with closures, `rev`, `skip`, `take`, `chunks`, `sum` and `collect` directly (`spike/verus_support/`). Proving "the rewrite is equivalent" works the same way as every other proof here: the iterator version and the index-loop version are both proved against the same spec (`zip_vs_index.rs` does exactly that). So whichever is faster can go in the patch. The rewrite (E7-b) is only needed for what vstd lacks: `windows`, `chunks_exact`, `step_by`, integer `pow`, `rem_euclid`, `/` by `NonZero`, printing.
 
 ---
 
@@ -156,10 +187,10 @@ The bigger the region, the more likely it contains one of these.
 
 Today the only thing allowed to change is the one new function, which is easy to police. With free edits:
 
-- [ ] **Tests and benchmarks are read-only (★, needed).** Any edit to them rejects the attempt.
-- [ ] **Signatures of boundary functions must not change (★, needed).** Otherwise it isn't a drop-in patch.
-- [ ] **Everything outside the region must be byte-identical after erasure (★, needed).** We already have this check.
-- [ ] **Specs for the original are written and frozen *before* optimizing starts (★).** The agent can't weaken a spec after the fact to make its change prove.
+- [X] **Tests and benchmarks are read-only (★, needed).** Any edit to them rejects the attempt.
+- [X] **Signatures of boundary functions must not change (★, needed).** Otherwise it isn't a drop-in patch.
+- [X] **Everything outside the region must be byte-identical after erasure (★, needed).** We already have this check.
+- [X] **Specs for the original are written and frozen *before* optimizing starts (★).** The agent can't weaken a spec after the fact to make its change prove.
   - Pros: closes the main loophole.
   - Cons: if the optimized change grows the region, new specs are needed mid-run. Those then get reviewed by a separate agent call that never saw the optimization.
 - [ ] **A second model reviews the final patch for readability** ("would a maintainer merge this?").
@@ -167,12 +198,12 @@ Today the only thing allowed to change is the one new function, which is easy to
   - Cons: adds cost; the reviewer can be wrong too.
 
 **Your notes:**
-
+- no need for a review agent
 ---
 
 ## E9. How the agent work is split
 
-- [ ] **a) One agent does everything** (find, rewrite, spec, prove).
+- [X] **a) One agent does everything** (find, rewrite, spec, prove).
   - Pros: simplest; it has full context.
   - Cons: a long-running agent drifts. It's also tempted to bend specs to fit its own change.
 - [ ] **b) Three roles (★):** a *lifter* writes specs for the original region and they're frozen; an *optimizer* edits plain Rust freely; a *prover* proves new = old at the boundary.
@@ -183,12 +214,12 @@ Today the only thing allowed to change is the one new function, which is easy to
   - Cons: the spec is written after seeing the change, which loses the anti-cheating benefit of (b).
 
 **Your notes:**
-
+- starrt with just a) I want to see how a coding agent can just handle all of this
 ---
 
 ## E10. How targets are picked
 
-- [ ] **a) The survey agent reads the code and guesses hot spots (today).**
+- [X] **a) The survey agent reads the code and guesses hot spots (today).**
   - Pros: works for any crate.
   - Cons: guesses. It might optimize code that rarely runs.
 - [ ] **b) Profile a real workload, then target the hottest call trees (★ when a workload exists).**
@@ -199,7 +230,7 @@ Today the only thing allowed to change is the one new function, which is easy to
   - Cons: depends on you knowing the codebase.
 
 **Your notes:**
-
+- can add profiles later
 ---
 
 ## E11. What to build first
