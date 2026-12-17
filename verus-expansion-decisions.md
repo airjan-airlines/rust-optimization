@@ -14,22 +14,24 @@ Each section has a ★ on the option I'd pick, with the reason.
 
 ---
 
-## Status (updated 2026-12-16): your picks, what exists, what I'm building now
+## Status (updated 2026-12-16): your picks, and what is built
 
-Nothing in this file is built yet except the pieces the single-function pipeline already had. Building now, on branch `verus-region`, are your picks:
+Built on branch `verus-region` (`vopt region REPO --pkg P`), tested end to end on a small fixture crate **without the model** (the OpenAI account has no credits, so no live run yet):
 
-| Your pick | Exists today? | Building now |
-|---|---|---|
-| E1-c: free edits, proved at the boundary | No (one function only) | Yes |
-| E2-a: tool computes the boundary; "try anyway" when it's big, and the agent is told to make one change at a time | The changed-item diff exists; boundary walk doesn't | Yes |
-| E3-b: private type changes with a mapping proof (conservative: see whether the agent can do it) | No | Allowed and logged; we'll see if it succeeds |
-| E4-a/c: the agent writes whatever specs it needs (all functions, or just the boundary) | Specs are per function today | Yes (agent's choice) |
-| E5-b with E5-a fallback; E5-c later | E5-a exists | E5-b (crate's own benches) yes; E5-c noted as future |
-| E7-b + E7-d hybrid | No | Yes; see the new finding in E7: most iterator code needs no rewrite |
-| E8: tests/benches read-only, boundary signatures fixed, outside code unchanged, specs frozen before optimizing; no review agent | "Outside unchanged" exists (erasure diff) | Yes |
-| E9-a: one agent does everything | The lift agent exists | Yes |
-| E10-a: survey agent picks targets; profiling later | Exists | Reused |
-| E6 floats | No | Later (you're researching; see the finding in E6) |
+| Your pick | Status |
+|---|---|
+| E1-c: free edits, proved at the boundary | **Built.** The agent edits a candidate copy freely; `vlab region-check` finds what changed and what unchanged code can observe. |
+| E2-a: tool computes the boundary; "try anyway" when big; one change at a time | **Built.** Name-based and conservative (`pub` fns, trait methods, callers by name; fns using a changed type, const or impl header; every method of a type whose layout changed). No size cap; the prompt tells the agent to make one change at a time. |
+| E3-b: private type changes with a mapping proof | **Built and tested by hand** (a `u64` field split into two `u32` halves, proved through a view). Whether the agent can do this is what the live run will show. |
+| E4-a/c: the agent writes the specs it needs | **Built**: only observable changed fns need contracts; the rest is up to the agent. |
+| E5-b with E5-a fallback | **Built**: a harness benchmark (original vs candidate in alternating processes, worst of 3), and the crate's own criterion benches decide when they exist. The criterion path is untested (no fixture with benches yet). E5-c: future. |
+| E7-b + E7-d | **b:** mostly unnecessary (iterators are supported; see the E7 finding). **d: built for crate functions only**: one may be marked `#[verifier::external_body]` with no specs and must stay unchanged; results list it. std calls Verus lacks (printing, I/O) still can't be black-boxed. |
+| E8 guards | **Built**: tests/benches/harness read-only; observable signatures fixed; public API frozen; contracts proved on the original and carried unchanged; spec fns they use frozen; reviewed std specs byte-identical. No review agent. |
+| E9-a: one agent | **Built** (one mini-swe-agent run per target, 150 steps by default). |
+| E10-a: survey picks targets | **Reused.** |
+| E6 floats | Later. |
+
+**Soundness fix found while building (applies to the single-function mode too):** a contract like `final(self)@ == ...` only pins what the view keeps. If a type's view drops a field, a candidate could change that field unnoticed. Now `@` pins require a lossless view (`*self`, or a tuple of exactly all the fields), unless the type's layout changed (then every method of the type is checked). The `step_wave` result was not affected: its view was `*self`.
 
 ---
 
