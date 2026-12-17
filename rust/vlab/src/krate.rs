@@ -39,7 +39,7 @@ pub fn expand(dir: &Path, pkg: &str, timeout: Duration) -> Result<syn::File, Str
     syn::parse_file(&o.stdout).map_err(|e| format!("could not parse rustc's expansion: {e}"))
 }
 
-struct Normalize;
+pub(crate) struct Normalize;
 impl VisitMut for Normalize {
     fn visit_block_mut(&mut self, b: &mut syn::Block) {
         // Erased proof blocks and asserts leave empty blocks behind.
@@ -470,7 +470,7 @@ fn offset(src: &str, lc: proc_macro2::LineColumn) -> usize {
     src.len()
 }
 
-fn span_range(src: &str, s: proc_macro2::Span) -> (usize, usize) {
+pub(crate) fn span_range(src: &str, s: proc_macro2::Span) -> (usize, usize) {
     (offset(src, s.start()), offset(src, s.end()))
 }
 
@@ -622,7 +622,7 @@ fn fn_mode_exec(f: &verus_syn::ItemFn) -> bool {
 /// * if a candidate is given: same signature (up to the name), identical requires/ensures;
 /// * no banned constructs (assumptions, external code, Verus-only cfg) anywhere in the
 ///   file's `verus!` blocks.
-pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: bool) -> Value {
+pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: bool, pkg_dir: Option<&Path>) -> Value {
     let src = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => return json!({ "ok": false, "problems": [format!("{}: {e}", file.display())] }),
@@ -693,6 +693,10 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: 
         if p.contains("external") || p.contains("assume") {
             problems.push(format!("`{target}`: attribute `{p}` is not allowed"));
         }
+    }
+    if let Some(d) = pkg_dir {
+        let owner = target.rsplit_once("::").map(|(o, _)| o.rsplit("::").next().unwrap_or(o).to_string());
+        problems.extend(crate::region::view_problems_for(d, &t, &owner, target));
     }
     let mut cand_spec = Value::Null;
     if let Some(c) = candidate {

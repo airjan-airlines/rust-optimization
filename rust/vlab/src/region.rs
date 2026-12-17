@@ -1,0 +1,1159 @@
+//! Region mode: the agent may change any code in the package; we find where the change can be
+//! observed (its boundary) and require each observable function to keep a contract that was
+//! proved on the ORIGINAL code.
+//!
+//! Three copies of the package are involved:
+//! * pristine (P): the user's code, untouched;
+//! * lifted (L): P plus Verus specs and proofs; its erased code equals P's (the erasure check);
+//! * candidate (K): L after the agent's edits, specs included.
+//!
+//! `check` compares the erased code of L and K item by item:
+//! * changed set C: fns whose erased code differs, plus added and removed fns, plus fns that use
+//!   a changed non-fn item (type, const, static, impl header);
+//! * exposed set E: fns in C that existed before and that unchanged code can observe: `pub` fns,
+//!   trait impl methods, and fns whose name appears in any fn/const/static outside C (name-based
+//!   and conservative: an unrelated fn with the same name counts as a caller);
+//! * every fn in E must have, in L, an exec contract (inside `verus!`) whose ensures pins every
+//!   output, and K must carry exactly the same signature, requires and ensures, with every spec
+//!   fn they reference (transitively) unchanged. Verus then proves K (separately), so each
+//!   exposed fn computes exactly what the original computed.
+//!
+//! `splice` turns K into a plain-Rust patch of P: each changed item of P is replaced by K's
+//! erased item, removed items are deleted, added items are inserted.
+
+use crate::krate::{expand, items_map, Normalize};
+use proc_macro2::{TokenStream, TokenTree};
+use quote::ToTokens;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use syn::spanned::Spanned;
+use syn::visit_mut::VisitMut;
+
+// ------------------------------------------------------------------ erased items with metadata
+
+#[derive(Clone, Debug)]
+struct Entry {
+    key: String,
+    kind: String,
+    name: String,
+    /// Self type (last path segment, no generics) for impl items.
+    owner: Option<String>,
+    trait_impl: bool,
+    /// Visible outside the crate (`pub` exactly; `pub(crate)` callers are found by the graph).
+    public: bool,
+    /// Struct with at least one `pub` field (its layout is part of the API when the struct is pub).
+    pub_fields: bool,
+    /// Erased signature (fns) for the "signature unchanged" rule.
+    sig: String,
+    /// Every identifier in the item's tokens: who it may call or use (conservative).
+    idents: BTreeSet<String>,
+    /// The impl header key, for impl items.
+    header: Option<String>,
+    /// Field names (structs, unions) and variant names (enums).
+    members: Vec<String>,
+}
+
+fn idents_of(ts: TokenStream, out: &mut BTreeSet<String>) {
+    for t in ts {
+        match t {
+            TokenTree::Ident(i) => {
+                out.insert(i.to_string());
+            }
+            TokenTree::Group(g) => idents_of(g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+fn is_pub(v: &syn::Visibility) -> bool {
+    matches!(v, syn::Visibility::Public(_))
+}
+
+fn last_seg(ty: &syn::Type) -> String {
+    let s = ty.to_token_stream().to_string().replace(' ', "");
+    let s = s.split('<').next().unwrap_or(&s).to_string();
+    s.rsplit("::").next().unwrap_or(&s).trim_start_matches('&').to_string()
+}
+
+fn impl_head(im: &syn::ItemImpl) -> String {
+    let mut im = im.clone();
+    Normalize.visit_item_impl_mut(&mut im);
+    let self_ty = im.self_ty.to_token_stream().to_string();
+    let tr = im.trait_.as_ref().map(|(_, p, _)| p.to_token_stream().to_string());
+    let generics = im.generics.to_token_stream().to_string();
+    match &tr {
+        Some(t) => format!("impl{generics} {t} for {self_ty}"),
+        None => format!("impl{generics} {self_ty}"),
+    }
+}
+
+fn item_kind_name(it: &syn::Item) -> Option<(&'static str, String)> {
+    Some(match it {
+        syn::Item::Fn(f) => ("fn", f.sig.ident.to_string()),
+        syn::Item::Const(c) => ("const", c.ident.to_string()),
+        syn::Item::Static(s) => ("static", s.ident.to_string()),
+        syn::Item::Struct(s) => ("struct", s.ident.to_string()),
+        syn::Item::Enum(e) => ("enum", e.ident.to_string()),
+        syn::Item::Union(u) => ("union", u.ident.to_string()),
+        syn::Item::Type(t) => ("type", t.ident.to_string()),
+        syn::Item::Trait(t) => ("trait", t.ident.to_string()),
+        _ => return None,
+    })
+}
+
+fn item_vis(it: &syn::Item) -> bool {
+    match it {
+        syn::Item::Fn(f) => is_pub(&f.vis),
+        syn::Item::Const(c) => is_pub(&c.vis),
+        syn::Item::Static(s) => is_pub(&s.vis),
+        syn::Item::Struct(s) => is_pub(&s.vis),
+        syn::Item::Enum(e) => is_pub(&e.vis),
+        syn::Item::Union(u) => is_pub(&u.vis),
+        syn::Item::Type(t) => is_pub(&t.vis),
+        syn::Item::Trait(t) => is_pub(&t.vis),
+        _ => false,
+    }
+}
+
+fn fn_sig(sig: &syn::Signature) -> String {
+    let mut s = sig.clone();
+    // parameter patterns (`mut x` vs `x`) are not part of the interface
+    for a in s.inputs.iter_mut() {
+        if let syn::FnArg::Typed(pt) = a {
+            if let syn::Pat::Ident(pi) = &mut *pt.pat {
+                pi.mutability = None;
+            }
+        }
+    }
+    s.to_token_stream().to_string()
+}
+
+/// Entries keyed like `krate::items_map` (so the two line up).
+fn entries(items: &[syn::Item], path: &str, out: &mut BTreeMap<String, Entry>) {
+    for it in items {
+        match it {
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    entries(inner, &format!("{path}{}::", m.ident), out);
+                }
+            }
+            syn::Item::Impl(im) => {
+                let head = impl_head(im);
+                let hk = format!("{path}{head} {{header}}");
+                let owner = last_seg(&im.self_ty);
+                let trait_impl = im.trait_.is_some();
+                let mut ids = BTreeSet::new();
+                let mut hdr = im.clone();
+                hdr.items.clear();
+                idents_of(hdr.to_token_stream(), &mut ids);
+                out.entry(hk.clone()).or_insert(Entry {
+                    key: hk.clone(),
+                    kind: "impl".into(),
+                    name: owner.clone(),
+                    owner: Some(owner.clone()),
+                    trait_impl,
+                    public: false,
+                    pub_fields: false,
+                    sig: String::new(),
+                    idents: ids,
+                    header: None,
+                    members: vec![],
+                });
+                for ii in &im.items {
+                    let (k, n, public, sig) = match ii {
+                        syn::ImplItem::Fn(f) => ("fn", f.sig.ident.to_string(), is_pub(&f.vis), fn_sig(&f.sig)),
+                        syn::ImplItem::Const(c) => ("const", c.ident.to_string(), is_pub(&c.vis), String::new()),
+                        syn::ImplItem::Type(t) => ("type", t.ident.to_string(), is_pub(&t.vis), String::new()),
+                        _ => continue,
+                    };
+                    let mut ids = BTreeSet::new();
+                    idents_of(ii.to_token_stream(), &mut ids);
+                    let key = format!("{path}{head} {k} {n}");
+                    out.insert(
+                        key.clone(),
+                        Entry { key, kind: k.into(), name: n, owner: Some(owner.clone()), trait_impl, public, pub_fields: false, sig, idents: ids, header: Some(hk.clone()), members: vec![] },
+                    );
+                }
+            }
+            other => {
+                let Some((kind, name)) = item_kind_name(other) else { continue };
+                let mut ids = BTreeSet::new();
+                idents_of(other.to_token_stream(), &mut ids);
+                let pub_fields = match other {
+                    syn::Item::Struct(s) => s.fields.iter().any(|f| is_pub(&f.vis)),
+                    _ => false,
+                };
+                let sig = match other {
+                    syn::Item::Fn(f) => fn_sig(&f.sig),
+                    _ => String::new(),
+                };
+                let members: Vec<String> = match other {
+                    syn::Item::Struct(s) => s.fields.iter().filter_map(|f| f.ident.as_ref().map(|i| i.to_string())).collect(),
+                    syn::Item::Union(u) => u.fields.named.iter().filter_map(|f| f.ident.as_ref().map(|i| i.to_string())).collect(),
+                    syn::Item::Enum(e) => e.variants.iter().map(|v| v.ident.to_string()).collect(),
+                    _ => vec![],
+                };
+                let key = format!("{path}{kind} {name}");
+                out.insert(key.clone(), Entry { key, kind: kind.into(), name, owner: None, trait_impl: false, public: item_vis(other), pub_fields, sig, idents: ids, header: None, members });
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ verus contracts in source
+
+#[derive(Clone)]
+struct VFn {
+    file: String,
+    owner: Option<String>,
+    name: String,
+    item: verus_syn::ItemFn,
+}
+
+fn vtoks<T: ToTokens>(t: &T) -> String {
+    t.to_token_stream().to_string()
+}
+
+fn verus_fns_in(src: &str, file: &str) -> Result<Vec<VFn>, String> {
+    let f = syn::parse_file(src).map_err(|e| format!("{file}: parse error: {e}"))?;
+    let mut out = vec![];
+    fn from_verus(items: &[verus_syn::Item], file: &str, out: &mut Vec<VFn>) {
+        for it in items {
+            match it {
+                verus_syn::Item::Fn(f) => out.push(VFn { file: file.into(), owner: None, name: f.sig.ident.to_string(), item: f.clone() }),
+                verus_syn::Item::Impl(im) => {
+                    let ty = vtoks(&im.self_ty).replace(' ', "");
+                    let ty = ty.split('<').next().unwrap_or(&ty).to_string();
+                    let ty = ty.rsplit("::").next().unwrap_or(&ty).to_string();
+                    for ii in &im.items {
+                        if let verus_syn::ImplItem::Fn(m) = ii {
+                            let as_fn = verus_syn::ItemFn { attrs: m.attrs.clone(), vis: m.vis.clone(), sig: m.sig.clone(), block: Box::new(m.block.clone()), semi_token: m.semi_token };
+                            out.push(VFn { file: file.into(), owner: Some(ty.clone()), name: m.sig.ident.to_string(), item: as_fn });
+                        }
+                    }
+                }
+                verus_syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        from_verus(inner, file, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn walk(items: &[syn::Item], file: &str, out: &mut Vec<VFn>) -> Result<(), String> {
+        for it in items {
+            match it {
+                syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => {
+                    let inner: verus_syn::File = verus_syn::parse2(m.mac.tokens.clone()).map_err(|e| format!("{file}: inside verus! (line {}): {e}", e.span().start().line))?;
+                    from_verus(&inner.items, file, out);
+                }
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        walk(inner, file, out)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    walk(&f.items, file, &mut out)?;
+    Ok(out)
+}
+
+fn verus_macros(items: &[syn::Item], out: &mut Vec<TokenStream>) {
+    for it in items {
+        match it {
+            syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => out.push(m.mac.tokens.clone()),
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    verus_macros(inner, out)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn rs_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        let mut ents: Vec<_> = rd.flatten().collect();
+        ents.sort_by_key(|e| e.path());
+        for e in ents {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if name != "target" && !name.starts_with('.') {
+                    walk(&p, out);
+                }
+            } else if name.ends_with(".rs") {
+                out.push(p);
+            }
+        }
+    }
+    walk(dir, &mut out);
+    out
+}
+
+fn is_mode_exec(f: &verus_syn::ItemFn) -> bool {
+    !matches!(f.sig.mode, verus_syn::FnMode::Spec(_) | verus_syn::FnMode::SpecChecked(_) | verus_syn::FnMode::Proof(_) | verus_syn::FnMode::ProofAxiom(_))
+}
+
+fn is_mode_spec(f: &verus_syn::ItemFn) -> bool {
+    matches!(f.sig.mode, verus_syn::FnMode::Spec(_) | verus_syn::FnMode::SpecChecked(_))
+}
+
+/// Test code: `#[test]` fns and `#[cfg(test)]` items (anywhere), as (file, tokens) strings.
+fn test_items(src: &str) -> Vec<String> {
+    let Ok(f) = syn::parse_file(src) else { return vec!["<unparsable>".into()] };
+    fn is_test(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|a| {
+            let p = a.path().to_token_stream().to_string();
+            p == "test" || (p == "cfg" && a.to_token_stream().to_string().contains("test"))
+        })
+    }
+    fn walk(items: &[syn::Item], out: &mut Vec<String>) {
+        for it in items {
+            let attrs: &[syn::Attribute] = match it {
+                syn::Item::Fn(f) => &f.attrs,
+                syn::Item::Mod(m) => &m.attrs,
+                syn::Item::Impl(i) => &i.attrs,
+                syn::Item::Struct(s) => &s.attrs,
+                syn::Item::Const(c) => &c.attrs,
+                syn::Item::Static(s) => &s.attrs,
+                syn::Item::Use(u) => &u.attrs,
+                _ => &[],
+            };
+            if is_test(attrs) {
+                out.push(it.to_token_stream().to_string());
+            } else if let syn::Item::Mod(m) = it {
+                if let Some((_, inner)) = &m.content {
+                    walk(inner, out);
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    walk(&f.items, &mut out);
+    out
+}
+
+
+// ------------------------------------------------------------------ lossy views
+
+/// `final(self)@ == ...` pins only what the view keeps. For a crate type whose `View` is not the
+/// identity (`*self`), a candidate could change the fields the view drops, and unchanged code
+/// reading them would behave differently. So `@` pins on such types are rejected, unless the
+/// type's layout changed (a data refinement: then every method and field user of the type is
+/// in the checked set anyway).
+pub(crate) fn lossy_view_problems(views: &BTreeMap<String, bool>, f: &verus_syn::ItemFn, owner: &Option<String>, label: &str, refined: &BTreeSet<String>) -> Vec<String> {
+    use verus_syn::{FnArgKind, ReturnType, Type};
+    let ty_name = |t: &Type| -> String {
+        let t = match t {
+            Type::Reference(r) => &*r.elem,
+            other => other,
+        };
+        let s = vtoks(t).replace(' ', "");
+        let s = s.split('<').next().unwrap_or(&s).to_string();
+        let s = s.rsplit("::").next().unwrap_or(&s).to_string();
+        if s == "Self" {
+            owner.clone().unwrap_or(s)
+        } else {
+            s
+        }
+    };
+    let mut types: BTreeMap<String, String> = BTreeMap::new(); // output -> type
+    if let ReturnType::Type(_, _, Some(p), ty) = &f.sig.output {
+        types.insert(vtoks(&p.1), ty_name(ty));
+    }
+    for a in &f.sig.inputs {
+        match &a.kind {
+            FnArgKind::Receiver(_) => {
+                if let Some(o) = owner {
+                    types.insert("self".into(), o.clone());
+                }
+            }
+            FnArgKind::Typed(pt) => {
+                types.insert(vtoks(&pt.pat).replace("mut ", ""), ty_name(&pt.ty));
+            }
+        }
+    }
+    let spec = crate::verus::entry_spec(f);
+    let mut out = vec![];
+    for c in &spec.ensures {
+        let lhs = c.split("==").next().unwrap_or("").replace(' ', "");
+        if !lhs.contains('@') {
+            continue;
+        }
+        let o = lhs.trim_start_matches("final(").trim_start_matches("(*").trim_start_matches('*').split(|ch| ch == ')' || ch == '@').next().unwrap_or("").to_string();
+        let Some(t) = types.get(&o) else { continue };
+        if views.get(t) == Some(&false) && !refined.contains(t) {
+            out.push(format!(
+                "`{label}`: `{c}` pins `{o}` only through `{t}`'s view, which is not the identity; a candidate could change the fields it drops. Pin the value itself (`final({o}) == ...` / `{o} == ...`) or make `{t}`'s view `*self`."
+            ));
+        }
+    }
+    out
+}
+
+/// For every crate type with a `View` impl inside `verus!`: is the view the identity (`*self`)?
+fn views_of(vs: &[VFn]) -> BTreeMap<String, bool> {
+    vs.iter()
+        .filter(|v| v.name == "view" && is_mode_spec(&v.item) && v.owner.is_some())
+        .map(|v| {
+            let body = vtoks(&v.item.block).replace(' ', "");
+            (v.owner.clone().unwrap(), body == "{*self}" || body == "{self.clone()}")
+        })
+        .collect()
+}
+
+/// Lossy-view problems for one target fn, scanning the package's sources for View impls
+/// (single-function mode).
+pub fn view_problems_for(pkg_dir: &Path, f: &verus_syn::ItemFn, owner: &Option<String>, label: &str) -> Vec<String> {
+    let mut vs = vec![];
+    for p in rs_files(pkg_dir) {
+        if let Ok(src) = std::fs::read_to_string(&p) {
+            if let Ok(v) = verus_fns_in(&src, &p.to_string_lossy()) {
+                vs.extend(v);
+            }
+        }
+    }
+    lossy_view_problems(&views_of(&vs), f, owner, label, &BTreeSet::new())
+}
+
+// ------------------------------------------------------------------ check
+
+pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_requires: bool, timeout: Duration) -> Value {
+    let mut problems: Vec<String> = vec![];
+    let (lf, kf) = match (expand(lifted, pkg, timeout), expand(cand, pkg, timeout)) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) => return json!({ "ok": false, "compile": true, "problems": [format!("original (lifted) copy does not build: {e}")] }),
+        (_, Err(e)) => return json!({ "ok": false, "compile": true, "problems": [format!("candidate does not build:\n{e}")] }),
+    };
+    let base = items_map(&lf);
+    let now = items_map(&kf);
+    let mut eb = BTreeMap::new();
+    entries(&lf.items, "", &mut eb);
+    let mut en = BTreeMap::new();
+    entries(&kf.items, "", &mut en);
+
+    let changed: BTreeSet<String> = base.iter().filter(|(k, v)| now.get(*k).map(|n| n != *v).unwrap_or(false)).map(|(k, _)| k.clone()).collect();
+    let added: BTreeSet<String> = now.keys().filter(|k| !base.contains_key(*k)).cloned().collect();
+    let removed: BTreeSet<String> = base.keys().filter(|k| !now.contains_key(*k)).cloned().collect();
+    let meta = |k: &str| en.get(k).or_else(|| eb.get(k)).cloned();
+
+    // non-fn items that changed: their names make every fn that mentions them "affected"
+    let mut touched_names: BTreeMap<String, String> = BTreeMap::new();
+    let mut touched_headers: BTreeSet<String> = BTreeSet::new();
+    let mut refined_types: BTreeSet<String> = BTreeSet::new();
+    let mut touched_types: BTreeSet<String> = BTreeSet::new();
+    for k in changed.iter().chain(&added).chain(&removed) {
+        let Some(e) = meta(k) else { continue };
+        if e.kind == "fn" {
+            continue;
+        }
+        if e.kind == "impl" {
+            touched_headers.insert(k.clone());
+            continue;
+        }
+        touched_names.insert(e.name.clone(), k.clone());
+        if matches!(e.kind.as_str(), "struct" | "enum" | "union") {
+            // a field's meaning may change without its name: every method of the type and every
+            // fn naming one of its fields (tuple fields `.0` included via the type's methods) is affected
+            touched_types.insert(e.name.clone());
+            for m in eb.get(k).map(|w| w.members.clone()).unwrap_or_default().into_iter().chain(en.get(k).map(|w| w.members.clone()).unwrap_or_default()) {
+                touched_names.entry(m).or_insert_with(|| k.clone());
+            }
+        }
+        let was = eb.get(k);
+        match e.kind.as_str() {
+            "struct" | "enum" | "union" | "type" | "trait" => {
+                let public_layout = was.map(|w| w.public && (w.kind != "struct" || w.pub_fields)).unwrap_or(false);
+                if public_layout {
+                    problems.push(format!("`{k}`: a public type changed. Only private types (or pub structs with private fields) may change: anything else changes the crate's API."));
+                } else if was.is_some() {
+                    refined_types.insert(e.name.clone());
+                }
+            }
+            "const" | "static" => {
+                if was.map(|w| w.public).unwrap_or(false) && changed.contains(k) {
+                    problems.push(format!("`{k}`: a public const/static changed (part of the crate's API)"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // changed set of fns
+    let mut cset: BTreeMap<String, String> = BTreeMap::new(); // key -> why
+    for k in &changed {
+        if meta(k).map(|e| e.kind == "fn").unwrap_or(false) {
+            cset.insert(k.clone(), "code changed".into());
+        }
+    }
+    for k in &added {
+        if meta(k).map(|e| e.kind == "fn").unwrap_or(false) {
+            cset.insert(k.clone(), "added".into());
+        }
+    }
+    for k in &removed {
+        if meta(k).map(|e| e.kind == "fn").unwrap_or(false) {
+            cset.insert(k.clone(), "removed".into());
+        }
+    }
+    for (k, e) in &en {
+        if e.kind != "fn" || cset.contains_key(k) {
+            continue;
+        }
+        if let Some(h) = &e.header {
+            if touched_headers.contains(h) {
+                cset.insert(k.clone(), "its impl block's header changed".into());
+                continue;
+            }
+        }
+        if let Some(o) = e.owner.as_ref().filter(|o| touched_types.contains(*o)) {
+            cset.insert(k.clone(), format!("method of `{o}`, whose layout changed"));
+            continue;
+        }
+        if let Some((n, item)) = touched_names.iter().find(|(n, _)| e.idents.contains(*n)) {
+            cset.insert(k.clone(), format!("uses `{n}`, which changed ({item})"));
+        }
+    }
+
+    // exposure
+    let names_c: BTreeSet<String> = cset.keys().filter_map(|k| meta(k)).map(|e| e.name).collect();
+    let mut exposed: Vec<Value> = vec![];
+    let mut exposed_fns: Vec<Entry> = vec![];
+    for (k, why) in &cset {
+        let was = eb.get(k);
+        let is = en.get(k);
+        match (was, is) {
+            (Some(w), None) => {
+                if w.public {
+                    problems.push(format!("`{k}`: a public fn was removed (changes the crate's API)"));
+                }
+            }
+            (None, Some(n)) => {
+                if n.public && !n.trait_impl {
+                    problems.push(format!("`{k}`: new public fn (changes the crate's API; make it private)"));
+                }
+            }
+            (Some(w), Some(n)) => {
+                let mut reasons: Vec<String> = vec![];
+                if w.public {
+                    reasons.push("public".into());
+                }
+                if w.trait_impl {
+                    reasons.push("trait method (callable through the trait)".into());
+                }
+                let callers: Vec<String> = en
+                    .values()
+                    .filter(|g| !cset.contains_key(&g.key) && matches!(g.kind.as_str(), "fn" | "const" | "static") && g.key != *k && g.idents.contains(&n.name))
+                    .map(|g| g.key.clone())
+                    .take(5)
+                    .collect();
+                if !callers.is_empty() {
+                    reasons.push(format!("used by unchanged code: {}", callers.join(", ")));
+                }
+                if !reasons.is_empty() {
+                    if w.sig != n.sig {
+                        problems.push(format!("`{k}` is observable from unchanged code ({}), so its signature must not change:\n  before: {}\n  after:  {}", reasons.join("; "), w.sig, n.sig));
+                    }
+                    exposed.push(json!({ "key": k, "name": n.name, "owner": n.owner, "why": why, "reasons": reasons }));
+                    exposed_fns.push(n.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = names_c;
+
+    // contracts: proved on the original (L), carried unchanged into K
+    let pdir_l = lifted.join(pkg_dir);
+    let pdir_k = cand.join(pkg_dir);
+    let mut vl: Vec<VFn> = vec![];
+    let mut vk: Vec<VFn> = vec![];
+    let mut tests_l: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut tests_k: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (dir, vs, ts, side) in [(&pdir_l, &mut vl, &mut tests_l, "original"), (&pdir_k, &mut vk, &mut tests_k, "candidate")] {
+        for p in rs_files(dir) {
+            let rel = p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().to_string();
+            let Ok(src) = std::fs::read_to_string(&p) else { continue };
+            let in_test_dir = rel.starts_with("tests/") || rel.starts_with("benches/") || rel.starts_with("examples/");
+            if in_test_dir {
+                ts.insert(rel.clone(), vec![src.clone()]);
+                continue;
+            }
+            ts.insert(rel.clone(), test_items(&src));
+            match verus_fns_in(&src, &rel) {
+                Ok(v) => vs.extend(v),
+                Err(e) => problems.push(format!("{side}: {e}")),
+            }
+            if side == "candidate" {
+                if let Ok(f) = syn::parse_file(&src) {
+                    let mut ms = vec![];
+                    verus_macros(&f.items, &mut ms);
+                    for ts in ms {
+                        for v in crate::verus::banned_violations(ts, true) {
+                            let j = serde_json::to_value(&v).unwrap_or_default();
+                            problems.push(format!("{rel} line {}: {}", j["line"], j["msg"].as_str().unwrap_or("")));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // tests and benches are read-only
+    for (f, items) in &tests_l {
+        match tests_k.get(f) {
+            Some(k) if k == items => {}
+            _ => problems.push(format!("{f}: test/bench code changed or was removed (tests and benchmarks are read-only)")),
+        }
+    }
+    for (f, items) in &tests_k {
+        if !tests_l.contains_key(f) && !items.is_empty() {
+            problems.push(format!("{f}: new test/bench code (tests and benchmarks are read-only)"));
+        }
+    }
+
+    let find = |vs: &[VFn], owner: &Option<String>, name: &str, exec: bool| -> Vec<VFn> {
+        vs.iter().filter(|v| v.name == name && &v.owner == owner && (is_mode_exec(&v.item) == exec)).cloned().collect()
+    };
+    let mut spec_roots: BTreeSet<String> = BTreeSet::new();
+    let mut contracts: Vec<Value> = vec![];
+    let mut conditional = false;
+    for e in &exposed_fns {
+        let l = find(&vl, &e.owner, &e.name, true);
+        let label = match &e.owner {
+            Some(o) => format!("{o}::{}", e.name),
+            None => e.name.clone(),
+        };
+        if l.is_empty() {
+            problems.push(format!(
+                "`{label}` is observable from unchanged code but has no contract proved on the original. In the ORIGINAL copy, put it inside `verus!` with an ensures that pins every output (and run the lift check), or change your edit so `{label}` keeps its exact old code."
+            ));
+            continue;
+        }
+        if l.len() > 1 {
+            problems.push(format!("`{label}`: several fns with this name in verus! blocks of the original; rename-free disambiguation is not supported"));
+            continue;
+        }
+        let lf = &l[0];
+        let ls = crate::verus::entry_spec(&lf.item);
+        if !ls.requires.is_empty() {
+            conditional = true;
+            if !allow_requires {
+                problems.push(format!("`{label}`: has `requires`, but its callers are outside Verus, so that would be an unchecked assumption (rerun with --allow-requires to accept a conditional proof)"));
+            }
+        }
+        match crate::verus::outputs(&lf.item) {
+            Err(e) => problems.push(format!("`{label}` (original): {e}")),
+            Ok(outs) => {
+                for o in &outs {
+                    if !ls.ensures.iter().any(|c| crate::verus::pins(c, o, &outs)) {
+                        problems.push(format!("`{label}` (original): no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`)"));
+                    }
+                }
+            }
+        }
+        problems.extend(lossy_view_problems(&views_of(&vl), &lf.item, &e.owner, &label, &refined_types));
+        let k = find(&vk, &e.owner, &e.name, true);
+        match k.as_slice() {
+            [kf] => {
+                let ks = crate::verus::entry_spec(&kf.item);
+                if ks.sig != ls.sig || ks.requires != ls.requires || ks.ensures != ls.ensures {
+                    problems.push(format!(
+                        "`{label}`: its contract must stay exactly as proved on the original:\n  original: {} requires {:?} ensures {:?}\n  now:      {} requires {:?} ensures {:?}",
+                        ls.sig, ls.requires, ls.ensures, ks.sig, ks.requires, ks.ensures
+                    ));
+                }
+                for a in &kf.item.attrs {
+                    let p = a.to_token_stream().to_string();
+                    if p.contains("external") || p.contains("assume") {
+                        problems.push(format!("`{label}`: attribute `{p}` is not allowed"));
+                    }
+                }
+            }
+            [] => problems.push(format!("`{label}`: must stay inside `verus!` with its contract in the candidate")),
+            _ => problems.push(format!("`{label}`: several candidates with this name")),
+        }
+        for c in ls.requires.iter().chain(&ls.ensures) {
+            if let Ok(ts) = c.parse::<TokenStream>() {
+                let mut ids = BTreeSet::new();
+                idents_of(ts, &mut ids);
+                spec_roots.extend(ids);
+            }
+        }
+        contracts.push(json!({ "fn": label, "file": lf.file, "spec": ls }));
+    }
+    // spec fns the contracts depend on, transitively, must be unchanged
+    let spec_l: BTreeMap<String, Vec<&VFn>> = vl.iter().filter(|v| is_mode_spec(&v.item)).fold(BTreeMap::new(), |mut m, v| {
+        m.entry(v.name.clone()).or_insert_with(Vec::new).push(v);
+        m
+    });
+    let spec_k: BTreeMap<String, Vec<&VFn>> = vk.iter().filter(|v| is_mode_spec(&v.item)).fold(BTreeMap::new(), |mut m, v| {
+        m.entry(v.name.clone()).or_insert_with(Vec::new).push(v);
+        m
+    });
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo: Vec<String> = spec_roots.into_iter().collect();
+    let mut frozen_specs: Vec<String> = vec![];
+    while let Some(n) = todo.pop() {
+        if !seen.insert(n.clone()) {
+            continue;
+        }
+        let Some(ls) = spec_l.get(&n) else { continue };
+        let text = |v: &[&VFn]| -> Vec<String> {
+            let mut t: Vec<String> = v.iter().filter(|x| !x.owner.as_ref().map(|o| refined_types.contains(o)).unwrap_or(false) || x.name != "view").map(|x| vtoks(&x.item)).collect();
+            t.sort();
+            t
+        };
+        let lt = text(ls);
+        let kt = spec_k.get(&n).map(|v| text(v)).unwrap_or_default();
+        if lt != kt {
+            problems.push(format!("spec fn `{n}` is used by a frozen contract and must not change"));
+        }
+        frozen_specs.push(n.clone());
+        for v in ls {
+            let mut ids = BTreeSet::new();
+            idents_of(v.item.to_token_stream(), &mut ids);
+            todo.extend(ids);
+        }
+    }
+    // `@` views of types that did not change are frozen too
+    for v in vl.iter().filter(|v| v.name == "view" && is_mode_spec(&v.item)) {
+        let owner = v.owner.clone().unwrap_or_default();
+        if refined_types.contains(&owner) {
+            continue;
+        }
+        let same = vk.iter().any(|x| x.name == "view" && x.owner == v.owner && vtoks(&x.item) == vtoks(&v.item));
+        if !same {
+            problems.push(format!("the view (`@`) of `{owner}` changed, but `{owner}` itself did not: views are frozen unless the type's layout changed"));
+        }
+    }
+
+    json!({
+        "ok": problems.is_empty(),
+        "problems": problems,
+        "changed": cset.iter().map(|(k, w)| json!({"key": k, "why": w})).collect::<Vec<_>>(),
+        "changedItems": changed.iter().chain(&added).chain(&removed).filter(|k| meta(k).map(|e| e.kind != "fn").unwrap_or(true)).cloned().collect::<Vec<_>>(),
+        "exposed": exposed,
+        "contracts": contracts,
+        "frozenSpecs": frozen_specs,
+        "refinedTypes": refined_types,
+        "conditional": conditional,
+        "unchanged": cset.is_empty() && touched_names.is_empty() && touched_headers.is_empty(),
+    })
+}
+
+// ------------------------------------------------------------------ splice into pristine
+
+/// Module path ("" for the crate root, "a::b::" otherwise) of every file in the package's
+/// module tree, following `mod x;` declarations from the library root.
+fn module_files(root_file: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = vec![];
+    fn visit(file: &Path, path: &str, is_mod_root: bool, out: &mut Vec<(PathBuf, String)>) {
+        out.push((file.to_path_buf(), path.to_string()));
+        let Ok(src) = std::fs::read_to_string(file) else { return };
+        let Ok(f) = syn::parse_file(&src) else { return };
+        let dir = if is_mod_root {
+            file.parent().map(|p| p.to_path_buf()).unwrap_or_default()
+        } else {
+            file.with_extension("")
+        };
+        fn walk(items: &[syn::Item], dir: &Path, path: &str, out: &mut Vec<(PathBuf, String)>) {
+            for it in items {
+                if let syn::Item::Mod(m) = it {
+                    let name = m.ident.to_string();
+                    let sub = format!("{path}{name}::");
+                    match &m.content {
+                        Some((_, inner)) => walk(inner, &dir.join(&name), &sub, out),
+                        None => {
+                            let explicit = m.attrs.iter().find(|a| a.path().is_ident("path")).and_then(|a| match &a.meta {
+                                syn::Meta::NameValue(nv) => match &nv.value {
+                                    syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
+                                    _ => None,
+                                },
+                                _ => None,
+                            });
+                            let (file, root) = if let Some(p) = explicit {
+                                (dir.join(p), false)
+                            } else if dir.join(format!("{name}.rs")).exists() {
+                                (dir.join(format!("{name}.rs")), false)
+                            } else {
+                                (dir.join(&name).join("mod.rs"), true)
+                            };
+                            if file.exists() {
+                                visit(&file, &sub, root, out);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        walk(&f.items, &dir, path, out);
+    }
+    visit(root_file, "", true, &mut out);
+    out
+}
+
+/// An erased item of K, printed as plain Rust. Impl items are printed with the impl's
+/// indentation stripped.
+fn print_item(it: &syn::Item) -> String {
+    prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![it.clone()] }).trim_end().to_string()
+}
+
+fn print_impl_item(head_impl: &syn::ItemImpl, ii: &syn::ImplItem) -> String {
+    let mut im = head_impl.clone();
+    im.attrs.clear();
+    im.items = vec![ii.clone()];
+    let txt = prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![syn::Item::Impl(im)] });
+    let lines: Vec<&str> = txt.trim_end().lines().collect();
+    if lines.len() < 2 {
+        return String::new();
+    }
+    lines[1..lines.len() - 1].iter().map(|l| l.strip_prefix("    ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
+}
+
+fn strip_doc_like(attrs: &mut Vec<syn::Attribute>) {
+    attrs.retain(|a| {
+        let p = a.path().to_token_stream().to_string().replace(' ', "");
+        !(p == "doc" || p.starts_with("verus") || p.starts_with("verifier") || p == "allow" || p == "expect" || p == "warn")
+    });
+}
+
+#[derive(Default)]
+struct KItems {
+    /// key -> (printed text, normalized attrs, the item's impl header if any)
+    text: BTreeMap<String, (String, String)>,
+    /// impl header key -> printed impl (no items), to create new impl blocks
+    impls: BTreeMap<String, syn::ItemImpl>,
+}
+
+fn k_items(items: &[syn::Item], path: &str, out: &mut KItems) {
+    for it in items {
+        match it {
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    k_items(inner, &format!("{path}{}::", m.ident), out);
+                }
+            }
+            syn::Item::Impl(im) => {
+                let head = impl_head(im);
+                let hk = format!("{path}{head} {{header}}");
+                let mut bare = im.clone();
+                strip_doc_like(&mut bare.attrs);
+                bare.items.clear();
+                out.impls.entry(hk).or_insert(bare.clone());
+                for ii in &im.items {
+                    let (k, n) = match ii {
+                        syn::ImplItem::Fn(f) => ("fn", f.sig.ident.to_string()),
+                        syn::ImplItem::Const(c) => ("const", c.ident.to_string()),
+                        syn::ImplItem::Type(t) => ("type", t.ident.to_string()),
+                        _ => continue,
+                    };
+                    let mut ii = ii.clone();
+                    let attrs = match &mut ii {
+                        syn::ImplItem::Fn(f) => {
+                            strip_doc_like(&mut f.attrs);
+                            f.attrs.iter().map(|a| a.to_token_stream().to_string()).collect::<Vec<_>>().join(" ")
+                        }
+                        syn::ImplItem::Const(c) => {
+                            strip_doc_like(&mut c.attrs);
+                            String::new()
+                        }
+                        _ => String::new(),
+                    };
+                    out.text.insert(format!("{path}{head} {k} {n}"), (print_impl_item(&bare, &ii), attrs));
+                }
+            }
+            other => {
+                let Some((kind, name)) = item_kind_name(other) else { continue };
+                let mut o = other.clone();
+                Normalize.visit_item_mut(&mut o);
+                // Normalize drops visibility for fns/consts/statics (for comparison); keep it here
+                match (&mut o, other) {
+                    (syn::Item::Fn(a), syn::Item::Fn(b)) => a.vis = b.vis.clone(),
+                    (syn::Item::Const(a), syn::Item::Const(b)) => a.vis = b.vis.clone(),
+                    (syn::Item::Static(a), syn::Item::Static(b)) => a.vis = b.vis.clone(),
+                    _ => {}
+                }
+                let attrs = match &o {
+                    syn::Item::Fn(f) => f.attrs.iter().map(|a| a.to_token_stream().to_string()).collect::<Vec<_>>().join(" "),
+                    _ => String::new(),
+                };
+                out.text.insert(format!("{path}{kind} {name}"), (print_item(&o), attrs));
+            }
+        }
+    }
+}
+
+struct Edit {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+fn line_start(src: &str, at: usize) -> usize {
+    src[..at].rfind('\n').map(|i| i + 1).unwrap_or(0)
+}
+
+fn indent_at(src: &str, at: usize) -> String {
+    src[line_start(src, at)..].chars().take_while(|c| *c == ' ' || *c == '\t').collect()
+}
+
+fn reindent(text: &str, indent: &str) -> String {
+    text.lines().enumerate().map(|(i, l)| if i == 0 || l.is_empty() { l.to_string() } else { format!("{indent}{l}") }).collect::<Vec<_>>().join("\n")
+}
+
+/// Start of the item after its outer attributes (so doc comments and attributes stay).
+fn after_attrs(src: &str, attrs: &[syn::Attribute], item_start: usize) -> usize {
+    match attrs.iter().filter(|a| matches!(a.style, syn::AttrStyle::Outer)).last() {
+        Some(a) => {
+            let (_, e) = crate::krate::span_range(src, a.span());
+            // first non-whitespace after the attribute (handles `///` comments too)
+            let rest = &src[e..];
+            e + (rest.len() - rest.trim_start().len())
+        }
+        None => item_start,
+    }
+}
+
+pub fn splice(pristine: &Path, lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, lib_rel: &str, out: &Path, timeout: Duration) -> Value {
+    let (lf, kf) = match (expand(lifted, pkg, timeout), expand(cand, pkg, timeout)) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(e), _) | (_, Err(e)) => return json!({ "ok": false, "error": e }),
+    };
+    let base = items_map(&lf);
+    let now = items_map(&kf);
+    let changed: BTreeSet<String> = base.iter().filter(|(k, v)| now.get(*k).map(|n| n != *v).unwrap_or(false)).map(|(k, _)| k.clone()).collect();
+    let mut added: BTreeSet<String> = now.keys().filter(|k| !base.contains_key(*k)).cloned().collect();
+    let removed: BTreeSet<String> = base.keys().filter(|k| !now.contains_key(*k)).cloned().collect();
+    let mut kit = KItems::default();
+    k_items(&kf.items, "", &mut kit);
+
+    let root = pristine.join(pkg_dir).join(lib_rel);
+    let files = module_files(&root);
+    let mut written: Vec<String> = vec![];
+    let mut placed: BTreeSet<String> = BTreeSet::new();
+    let mut problems: Vec<String> = vec![];
+    for (file, mpath) in &files {
+        let Ok(src) = std::fs::read_to_string(file) else { continue };
+        let Ok(f) = syn::parse_file(&src) else {
+            problems.push(format!("{}: does not parse", file.display()));
+            continue;
+        };
+        let mut edits: Vec<Edit> = vec![];
+        // walk items of this file, but only those in this module (inline mods included, file mods excluded)
+        fn walk(src: &str, items: &[syn::Item], path: &str, ctx: &mut Ctx) {
+            for it in items {
+                match it {
+                    syn::Item::Mod(m) => {
+                        if let Some((_, inner)) = &m.content {
+                            let sub = format!("{path}{}::", m.ident);
+                            walk(src, inner, &sub, ctx);
+                            // added items of this inline module go before its closing brace
+                            let (_, e) = crate::krate::span_range(src, m.span());
+                            ctx.module_ends.push((sub, e.saturating_sub(1)));
+                        }
+                    }
+                    syn::Item::Impl(im) => {
+                        let head = impl_head(im);
+                        let hk = format!("{path}{head} {{header}}");
+                        let (_, iend) = crate::krate::span_range(src, im.span());
+                        ctx.impl_ends.entry(hk.clone()).or_insert(iend.saturating_sub(1));
+                        for ii in &im.items {
+                            let (k, n, attrs) = match ii {
+                                syn::ImplItem::Fn(f) => ("fn", f.sig.ident.to_string(), &f.attrs),
+                                syn::ImplItem::Const(c) => ("const", c.ident.to_string(), &c.attrs),
+                                syn::ImplItem::Type(t) => ("type", t.ident.to_string(), &t.attrs),
+                                _ => continue,
+                            };
+                            let key = format!("{path}{head} {k} {n}");
+                            let (s, e) = crate::krate::span_range(src, ii.span());
+                            ctx.visit(src, key, attrs, s, e);
+                        }
+                    }
+                    other => {
+                        let Some((kind, name)) = item_kind_name(other) else { continue };
+                        let attrs: &[syn::Attribute] = match other {
+                            syn::Item::Fn(f) => &f.attrs,
+                            syn::Item::Const(c) => &c.attrs,
+                            syn::Item::Static(s) => &s.attrs,
+                            syn::Item::Struct(s) => &s.attrs,
+                            syn::Item::Enum(e) => &e.attrs,
+                            syn::Item::Union(u) => &u.attrs,
+                            syn::Item::Type(t) => &t.attrs,
+                            syn::Item::Trait(t) => &t.attrs,
+                            _ => &[],
+                        };
+                        let key = format!("{path}{kind} {name}");
+                        let (s, e) = crate::krate::span_range(src, other.span());
+                        if ctx.changed.contains(&key) {
+                            ctx.last_changed.insert(path.to_string(), e);
+                        }
+                        ctx.visit(src, key, attrs, s, e);
+                    }
+                }
+            }
+        }
+        struct Ctx<'a> {
+            changed: &'a BTreeSet<String>,
+            removed: &'a BTreeSet<String>,
+            kit: &'a KItems,
+            edits: &'a mut Vec<Edit>,
+            placed: &'a mut BTreeSet<String>,
+            impl_ends: BTreeMap<String, usize>,
+            module_ends: Vec<(String, usize)>,
+            /// module path -> end of the last changed free item there (where added items go)
+            last_changed: BTreeMap<String, usize>,
+        }
+        impl Ctx<'_> {
+            fn visit(&mut self, src: &str, key: String, attrs: &[syn::Attribute], s: usize, e: usize) {
+                if self.removed.contains(&key) {
+                    // delete the item with its attributes and the line it sat on
+                    let ls = line_start(src, s);
+                    let mut end = e;
+                    if src[end..].starts_with('\n') {
+                        end += 1;
+                    }
+                    self.edits.push(Edit { start: ls, end, text: String::new() });
+                    self.placed.insert(key);
+                } else if self.changed.contains(&key) {
+                    if let Some((txt, kattrs)) = self.kit.text.get(&key) {
+                        let mut orig_attrs: Vec<syn::Attribute> = attrs.to_vec();
+                        strip_doc_like(&mut orig_attrs);
+                        let oattrs = orig_attrs.iter().map(|a| a.to_token_stream().to_string()).collect::<Vec<_>>().join(" ");
+                        // keep the original's own attributes and doc comments when the
+                        // candidate kept the same attributes; else print the candidate's
+                        let (start, body) = if &oattrs == kattrs {
+                            let st = after_attrs(src, attrs, s);
+                            // drop the printed attributes from the candidate's text
+                            let t: Vec<&str> = txt.lines().collect();
+                            let skip = t.iter().take_while(|l| l.trim_start().starts_with("#[")).count();
+                            (st, t[skip..].join("\n"))
+                        } else {
+                            (after_attrs(src, &attrs.iter().filter(|a| a.path().is_ident("doc")).cloned().collect::<Vec<_>>(), s), txt.clone())
+                        };
+                        let ind = indent_at(src, start);
+                        self.edits.push(Edit { start, end: e, text: reindent(&body, &ind) });
+                        self.placed.insert(key);
+                    }
+                }
+            }
+        }
+        let mut ctx = Ctx { changed: &changed, removed: &removed, kit: &kit, edits: &mut edits, placed: &mut placed, impl_ends: BTreeMap::new(), module_ends: vec![], last_changed: BTreeMap::new() };
+        walk(&src, &f.items, mpath, &mut ctx);
+        // added items: methods into an impl with the same header in this file; free items at
+        // the end of their module
+        let impl_ends = ctx.impl_ends.clone();
+        let module_ends = ctx.module_ends.clone();
+        let last_changed = ctx.last_changed.clone();
+        drop(ctx);
+        let mut adds: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+        for a in added.clone() {
+            let Some((txt, _)) = kit.text.get(&a) else { continue };
+            let (in_impl, prefix) = match a.find(" fn ").or_else(|| a.find(" const ")).or_else(|| a.find(" type ")) {
+                Some(i) if a[..i].contains("impl") => (true, a[..i].to_string()),
+                _ => (false, String::new()),
+            };
+            if in_impl {
+                let hk = format!("{prefix} {{header}}");
+                if let Some(&pos) = impl_ends.get(&hk) {
+                    let ind = format!("{}    ", indent_at(&src, pos));
+                    adds.entry(pos).or_default().push(format!("\n{ind}{}\n{}", reindent(txt, &ind), indent_at(&src, pos)));
+                    added.remove(&a);
+                    placed.insert(a);
+                }
+            } else {
+                let mod_of = |k: &str| -> String {
+                    let kind_at = k.rfind(" ").and_then(|i| k[..i].rfind(' ').map(|_| i)).unwrap_or(0);
+                    let pre = &k[..kind_at];
+                    match pre.rfind("::") {
+                        Some(i) => pre[..i + 2].to_string(),
+                        None => String::new(),
+                    }
+                };
+                let m = mod_of(&a);
+                if let Some(&pos) = last_changed.get(&m) {
+                    let ind = indent_at(&src, line_start(&src, pos));
+                    adds.entry(pos).or_default().push(format!("\n\n{ind}{}", reindent(txt, &ind)));
+                    added.remove(&a);
+                    placed.insert(a);
+                } else if m == *mpath {
+                    adds.entry(src.len()).or_default().push(format!("\n{txt}\n"));
+                    added.remove(&a);
+                    placed.insert(a);
+                } else if let Some((_, pos)) = module_ends.iter().find(|(p, _)| *p == m) {
+                    let ind = format!("{}    ", indent_at(&src, *pos));
+                    adds.entry(*pos).or_default().push(format!("\n{ind}{}\n{}", reindent(txt, &ind), indent_at(&src, *pos)));
+                    added.remove(&a);
+                    placed.insert(a);
+                }
+            }
+        }
+        // new impl blocks for added methods whose impl header doesn't exist in this module
+        for a in added.clone() {
+            let Some(i) = a.find(" fn ") else { continue };
+            let prefix = &a[..i];
+            let hk = format!("{prefix} {{header}}");
+            let Some(bare) = kit.impls.get(&hk) else { continue };
+            let mpre = prefix.split("impl").next().unwrap_or("");
+            if mpre != mpath {
+                continue;
+            }
+            let mut im = bare.clone();
+            let methods: Vec<String> = added.iter().filter(|x| x.starts_with(&format!("{prefix} fn "))).cloned().collect();
+            let _ = &mut im;
+            let mut body = String::new();
+            for m in &methods {
+                if let Some((t, _)) = kit.text.get(m) {
+                    body.push_str(&reindent(&format!("    {t}"), "    "));
+                    body.push('\n');
+                }
+            }
+            let head_txt = print_item(&syn::Item::Impl(bare.clone()));
+            let head_line = head_txt.lines().next().unwrap_or("").trim_end_matches('}').trim_end().trim_end_matches('{').trim_end().to_string();
+            adds.entry(src.len()).or_default().push(format!("\n{head_line} {{\n{body}}}\n"));
+            for m in methods {
+                added.remove(&m);
+                placed.insert(m);
+            }
+        }
+        for (pos, texts) in adds {
+            edits.push(Edit { start: pos, end: pos, text: texts.join("") });
+        }
+        if edits.is_empty() {
+            continue;
+        }
+        edits.sort_by(|a, b| b.start.cmp(&a.start).then(b.end.cmp(&a.end)));
+        let mut s = src.clone();
+        for e in &edits {
+            s.replace_range(e.start..e.end, &e.text);
+        }
+        if let Err(e) = syn::parse_file(&s) {
+            problems.push(format!("{}: spliced file does not parse: {e}", file.display()));
+            continue;
+        }
+        let rel = file.strip_prefix(pristine).unwrap_or(file).to_path_buf();
+        let dst = out.join(&rel);
+        if let Some(p) = dst.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        if let Err(e) = std::fs::write(&dst, s) {
+            problems.push(format!("{}: {e}", dst.display()));
+        }
+        written.push(rel.to_string_lossy().to_string());
+    }
+    let wanted: BTreeSet<String> = changed.iter().chain(&removed).filter(|k| !k.ends_with("{header}")).cloned().chain(now.keys().filter(|k| !base.contains_key(*k)).cloned()).collect();
+    let missing: Vec<String> = wanted.into_iter().filter(|k| !placed.contains(k)).collect();
+    if !missing.is_empty() {
+        problems.push(format!("could not place these changes in the original files: {missing:?}"));
+    }
+    json!({ "ok": problems.is_empty(), "problems": problems, "files": written })
+}

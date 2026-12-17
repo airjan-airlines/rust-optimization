@@ -8,6 +8,7 @@ mod guard;
 mod krate;
 mod model;
 mod proc;
+mod region;
 mod stages;
 mod verus;
 
@@ -71,6 +72,46 @@ enum Cmd {
         #[arg(long)] candidate: Option<String>,
         /// Allow `requires` on the target (conditional proof: callers are not checked).
         #[arg(long, default_value_t = false)] allow_requires: bool,
+        /// package dir: also check that `@` pins go through identity views
+        #[arg(long)]
+        pkg_dir: Option<PathBuf>,
+    },
+    /// Region mode: which changed fns unchanged code can observe, and whether each keeps the
+    /// contract proved on the original
+    RegionCheck {
+        #[arg(long)]
+        lifted: PathBuf,
+        #[arg(long)]
+        cand: PathBuf,
+        #[arg(long)]
+        pkg: String,
+        #[arg(long)]
+        pkg_dir: String,
+        #[arg(long)]
+        allow_requires: bool,
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
+    },
+    /// Region mode: write plain-Rust copies of the changed original files with the candidate's
+    /// erased code spliced in
+    RegionSplice {
+        #[arg(long)]
+        pristine: PathBuf,
+        #[arg(long)]
+        lifted: PathBuf,
+        #[arg(long)]
+        cand: PathBuf,
+        #[arg(long)]
+        pkg: String,
+        #[arg(long)]
+        pkg_dir: String,
+        /// library root, relative to the package dir (e.g. src/lib.rs)
+        #[arg(long)]
+        lib: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
     },
     /// Crate mode: banned constructs in a candidate snippet.
     CrateGuard {
@@ -162,7 +203,9 @@ fn main() {
                 let extra = match extra { Some(p) => Some(read(&p)?), None => None };
                 krate::splice(&file, &name, &read(&body)?, extra.as_deref(), &out)
             }
-            Cmd::CrateSpec { file, target, candidate, allow_requires } => krate::spec(&file, &target, candidate.as_deref(), allow_requires),
+            Cmd::CrateSpec { file, target, candidate, allow_requires, pkg_dir } => krate::spec(&file, &target, candidate.as_deref(), allow_requires, pkg_dir.as_deref()),
+            Cmd::RegionCheck { lifted, cand, pkg, pkg_dir, allow_requires, timeout } => region::check(&lifted, &cand, &pkg, &pkg_dir, allow_requires, Duration::from_secs(timeout)),
+            Cmd::RegionSplice { pristine, lifted, cand, pkg, pkg_dir, lib, out, timeout } => region::splice(&pristine, &lifted, &cand, &pkg, &pkg_dir, &lib, &out, Duration::from_secs(timeout)),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {
                 let src = read(&paste)?;

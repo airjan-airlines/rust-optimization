@@ -347,7 +347,7 @@ def verify(st: State, on_log=None, stop=None, timeout: int = 1800) -> dict:
 
 
 def spec(st: State, with_candidate: bool) -> dict:
-    args = ["crate-spec", "--file", str(st.path(st.file)), "--fn", st.target]
+    args = ["crate-spec", "--file", str(st.path(st.file)), "--fn", st.target, "--pkg-dir", str(Path(st.repo) / st.pkg_dir)]
     if with_candidate:
         args += ["--candidate", st.cand_name]
     if st.allow_requires:
