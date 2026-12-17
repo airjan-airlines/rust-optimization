@@ -91,8 +91,17 @@ while i < n
 - `loop { ... }` with `break`: use `invariant` plus `ensures` on the loop for the state at `break`
   (`loop invariant P, ensures Q, decreases d { ... }`).
 - `for i in 0..n invariant ... { }` works for integer ranges; in the invariant, `i` is the next value.
-- Iterator adapters (`.iter().map()`, `.zip()`, `.enumerate()`, closures over iterators) are mostly
-  **not supported** in verified code. Use index loops.
+- Iterator loops and adapters ARE supported (vstd specs them): `for x in it: a.iter()`,
+  `.iter_mut()`, `.zip()`, `.enumerate()`, `.map(closure)`, `.filter(closure)`, `.rev()`,
+  `.skip()`, `.take()`, `.chunks()`, `.fold()`, `.sum()`, `.collect()`. Name the iterator before
+  `:` and use its position in the invariant:
+  ```rust
+  for (x, y) in it: a.iter().zip(b.iter())
+      invariant a.len() == b.len(), s == dot(a@, b@, it.index@ as int),
+  { s = s + (*x as u64) * (*y as u64); }
+  ```
+  Closures can carry specs: `|x: u8| -> (y: u16) ensures y == 2 * x { (x as u16) * 2 }`.
+  NOT supported: `.windows()`, `.chunks_exact()`, `.step_by()` (rewrite those as index loops).
 
 ## Helping the solver
 
@@ -145,8 +154,9 @@ while i < n
   `x >> 7`, use `decreases x via some_lemma` with a `#[via_fn] proof fn` proving `x >> 7 < x`.
 - `assertion failed` inside `by (bit_vector)` — the formula is false for some bit pattern, or it
   needs a `requires`.
-- `The verifier does not yet support ...` / `not supported` — rewrite that construct (iterators,
-  closures, some std methods). Check the vstd index for what has a spec.
+- `... is not supported` — that std function or type has no vstd spec (e.g. `windows`,
+  `chunks_exact`, `step_by`, integer `pow`, `rem_euclid`, printing). Rewrite that construct with
+  supported pieces. Check the vstd index for what has a spec.
 - Timeouts / `rlimit exceeded` — the proof is too implicit: add intermediate asserts, split lemmas,
   avoid broad `broadcast use`, give triggers.
 

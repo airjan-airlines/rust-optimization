@@ -10,18 +10,34 @@ from .ws import std_spec_names
 GUIDE = PROMPTS / "verus_guide.md"
 VSTD_INDEX = PROMPTS / "vstd_index.md"
 
+SUPPORT = """- Supported (tested on this Verus/vstd version): integer and bit ops, casts, u128, wrapping_*/
+  checked_*/saturating_*/rotate_*/count_ones/leading_zeros, `while`/`loop`, `for i in 0..n`, AND
+  iterator `for` loops and adapters: `for x in iter: a.iter()`, `.iter_mut()`, `.zip()`,
+  `.enumerate()`, `.map(closure)`, `.filter(closure)`, `.rev()`, `.skip()`, `.take()`,
+  `.chunks()`, `.fold(init, closure)`, `.sum()` (needs a no-overflow fact), `.collect()`.
+  In an iterator loop the ghost name before `:` gives the position: `for (x, y) in it: a.iter().zip(b.iter())
+  invariant s == spec_f(a@, b@, it.index@ as int)`. Closures can carry specs:
+  `|x: u8| -> (y: u16) ensures y == 2 * x { (x as u16) * 2 }`. Also: structs, enums, match,
+  `Option`/`?`, generic fns over traits whose methods have specs (`fn score(&self) -> (r: u32)
+  ensures r == self.spec_score();`), `dyn Trait` calls to such methods, `&str`/`String` basics
+  (`as_bytes`, `len`, `push`, `push_str`, `chars`), HashMap/BTreeMap get/insert/remove, slice
+  `copy_from_slice`/`swap`/`reverse`/`sort_unstable`/`split_at`/`get`/`first`/`last`, Vec
+  push/pop/with_capacity, exec recursion (with `decreases`), MaybeUninit new/assume_init.
+- NOT supported (no vstd spec; the call is rejected): `.windows()`, `.chunks_exact()`,
+  `.step_by()`, integer `.pow()`, `i64::rem_euclid` (but see reviewed std specs), `/` and `%` by a
+  `NonZero`, `println!`/`format!`/any I/O.
+- Supported but you learn nothing about the value: atomic `load`/`fetch_*` results (another thread
+  may change them), float arithmetic (`x * y` twice is NOT provably equal: Rust leaves NaN bits
+  unspecified). Outputs that depend on these cannot be pinned by a spec.
+"""
+
 VERUS_FACTS = """Verus facts that matter here:
 - Inside `verus!`, exec code may only call functions Verus knows: other fns inside `verus!`, or
   std/core functions vstd has specs for. Constants, structs and enums the code uses must also be
   inside `verus!` (wrap their original definitions in place; that does not change them).
 - `use vstd::prelude::*;` must appear in the module before its first `verus! {` (spec operators and
   the `verus!` macro come from it).
-- Supported: integer and bit ops (`&`, `|`, `^`, `<<`, `>>`, `!`), casts, `while` and
-  `for i in 0..n` loops (with `invariant` and `decreases`), arrays, slices and Vec indexing,
-  `.len()`, structs and enums, match, `if`, early return.
-- NOT supported in verified code: iterator adapters (`.iter().zip()`, `.map()`, `.fold()`, `.sum()`),
-  closures, floating point arithmetic in specs, trait objects, formatting/printing, most `String` APIs.
-- Arithmetic in exec code is checked for overflow/underflow: either prove it cannot happen (with
+{support}- Arithmetic in exec code is checked for overflow/underflow: either prove it cannot happen (with
   invariants/asserts) or the code must use wrapping ops already. Array/slice indexing is checked
   in bounds. Shifts by >= the bit width are errors.
 - Bit-level facts: `assert(x & 0xff == x % 256) by (bit_vector);` (bit_vector asserts must state
@@ -29,7 +45,7 @@ VERUS_FACTS = """Verus facts that matter here:
   requires ...` when needed). Nonlinear facts: `by (nonlinear_arith)`.
 - A spec may simply mirror the code (a recursive spec fn computing what the loop computes is fine);
   what matters is that it determines every output exactly.
-"""
+""".replace("{support}", SUPPORT)
 
 LIFT_TASK = """You are preparing ONE function of a real crate for verified optimization with Verus.
 
@@ -92,9 +108,10 @@ that is impossible (fields of unsupported types) the target is UNSUITABLE.
   machine's target arch and features). A target that needs cfg'd items is UNSUITABLE.
 - New exec items may only be named `vopt_*`. Do not touch other files unless the target needs an
   item from them wrapped (same rules there).
-- If the target cannot be lifted without changing its code (it uses iterator adapters, closures,
-  float math, trait objects, unsupported std calls, ...), STOP EARLY and submit
-  `UNSUITABLE: <reason>`. Do not spend many steps on a hopeless target.
+- If the target cannot be lifted without changing its code (it calls something in the NOT
+  supported list below, or its outputs depend on float math or atomic loads), STOP EARLY and submit
+  `UNSUITABLE: <reason>`. Iterator chains, closures and trait-generic code ARE supported: lift them
+  as they are. Do not spend many steps on a hopeless target.
 
 ## Reviewed std specs
 The crate has a module `vopt_std_specs` with reviewed specs for std functions vstd lacks:
@@ -120,12 +137,14 @@ exactly the same outputs for every input. So a good target is:
 1. HOT: plausibly on a performance-critical path (called per element/sample/byte/vector, inside
    loops, in codecs, scoring, hashing, bit manipulation, (de)serialization, DSP inner loops). Check
    its callers with rg.
-2. LIFTABLE AS IS: its code (and every crate-local fn it calls) uses only integer/bit arithmetic,
-   casts, `if`/`match`, `while` or `for i in a..b` loops, arrays/slices/Vec indexing, simple structs.
-   NOT: iterator adapters (`zip`, `map`, `fold`, `sum`, `enumerate` chains), closures, floating point
-   math, generics over traits, trait objects, String/formatting, I/O, atomics, raw pointers, SIMD
-   intrinsics, recursion without an obvious measure, and NO `#[cfg(...)]` anywhere in the target
-   or its callees (the proof would only cover this machine's target arch/features).
+2. LIFTABLE AS IS: its code (and every crate-local fn it calls) uses only what the Supported list
+   below allows (integer/bit math, loops, iterator chains such as `zip`/`map`/`fold`/`enumerate`,
+   closures, trait-generic code, slices, Vec, Option, simple structs/enums). NOT: anything in the
+   NOT supported list, outputs that depend on float math or atomic loads, raw pointers, SIMD
+   intrinsics, I/O, and NO `#[cfg(...)]` anywhere in the target or its callees (the proof would
+   only cover this machine's target arch/features).
+
+{support}
 3. SELF-CONTAINED: few callees, all crate-local and also liftable.
 4. HAS HEADROOM (most important): strongly prefer functions with LOOPS whose work can be cut
    substantially (per-bit or per-byte loops that word-level tricks can replace, linear searches,
@@ -249,7 +268,7 @@ def cand_user(ctx: dict) -> str:
 
 
 def survey_task(st, n: int, extra: str = "") -> str:
-    return SURVEY_TASK.format(pkg=st.pkg, pkg_dir=st.pkg_dir, repo=st.repo, n=n, extra=extra)
+    return SURVEY_TASK.format(pkg=st.pkg, pkg_dir=st.pkg_dir, repo=st.repo, n=n, extra=extra, support=SUPPORT)
 
 
 NO_REQUIRES = "The target must have NO `requires` (its callers are outside Verus)."
