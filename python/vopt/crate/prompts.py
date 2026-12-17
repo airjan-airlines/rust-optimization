@@ -307,3 +307,110 @@ def parse_json_array(text: str) -> list:
         return v if isinstance(v, list) else []
     except json.JSONDecodeError:
         return []
+
+
+REGION_TASK = """You are optimizing real Rust code for speed, with every change PROVED equivalent by Verus.
+You may change any code in the package: several functions, new private helpers, private types.
+
+Repository: two copies of package `{pkg}` (directory `{pkg_dir}`):
+- ORIGINAL: {orig}   (you add specs and proofs here; its executable code must not change)
+- CANDIDATE: {cand}  (created when the lift check first passes; you optimize here)
+Starting point: `{target}` in `{file}`. {idea}
+
+## How the proof works
+Verus proves each function against its contract (`requires`/`ensures`). Equivalence comes from
+proving the ORIGINAL code and the CANDIDATE code against the SAME contracts:
+- After your edit, the tool finds which functions changed, and which of those unchanged code can
+  observe: `pub` functions, trait methods, and functions called (by name) from unchanged code.
+- Each of those OBSERVABLE changed functions must have a contract in the ORIGINAL copy that pins
+  every output (`-> (r: T) ensures r == spec_f(args)`; for `&mut x` / `&mut self`:
+  `final(x) == ...` / `final(self) == ...` in terms of `old(..)`), proved on the original code;
+  the CANDIDATE must keep exactly that signature, requires and ensures, and Verus must prove it.
+- Changed functions that only changed code calls need no contract of their own beyond what Verus
+  needs to prove their callers (an `ensures` describing their result).
+- Prove at the lowest point you can: if you rewrite three helpers but the topmost one still
+  computes the same result, only that one needs a contract.
+
+## Steps
+1. LIFT (in ORIGINAL). Read the code around `{target}`, decide what you will change, and wrap
+   those functions and the observable ones in `verus! {{ }}` IN PLACE (also the consts, structs
+   and helpers they need), with specs and proofs. Do not change a single executable token.
+   Fill in the harness at the end of `{harness_file}`, between `// vopt:harness:begin` and
+   `// vopt:harness:end`:
+       type VoptIn = ...;   // Clone + Debug: everything one call of the workload needs
+       type VoptOut = ...;  // Debug: every observable result (return values, final state)
+       fn vopt_pre(x: &VoptIn) -> bool                       // inputs the code accepts
+       fn vopt_gen(rng: &mut VoptRng, realistic: bool) -> VoptIn
+           // realistic=true: like real use (sizes, value ranges), for the benchmark;
+           // false: edge cases (empty, max, odd sizes). Only inputs real callers can produce.
+       fn vopt_run(x: &mut VoptIn) -> VoptOut               // calls the code through its public API
+   Run `{check} --phase lift` until it prints ALL LIFT STAGES OK. That creates the CANDIDATE.
+2. OPTIMIZE (in CANDIDATE). Make ONE optimization at a time. Change several functions only when
+   the optimization needs them changed together (an algorithm or data-layout change), not
+   unrelated tweaks. Run `{check} --phase opt`: it shows the changed and observable functions,
+   proves the candidate, compares outputs with the original on the harness inputs, and measures
+   the speedup. Keep a change only if it is proved and faster; otherwise revert it
+   (`cp {orig}/<file> {cand}/<file>` restores a file). Then try the next idea on top.
+3. If the check says an observable function has no contract: go back to ORIGINAL, lift it
+   (contract proved on the original code), rerun the lift check (your candidate edits are kept),
+   copy the same contract into the CANDIDATE, and continue.
+
+## Rules (the check enforces them)
+- ORIGINAL: only specs, proofs and `verus!` wrappers may be added; its erased code must be identical.
+- Contracts of observable functions and every spec fn they use: identical in both copies.
+- Tests, benchmarks (`tests/`, `benches/`, `#[cfg(test)]` code) and the harness are read-only in
+  the CANDIDATE.
+- No change to the crate's public API: no new or removed `pub` items, no changed `pub` signatures,
+  no changed public types or consts.
+- Private types may change layout (fields, representation). Then their contracts must be in terms
+  of a view: in the ORIGINAL give the type `impl View for T {{ type V = (..); closed spec fn view(&self) -> (..) {{ (self.a, self.b) }} }}`
+  (a tuple of exactly its fields, or `*self`), write contracts with `@` (`final(self)@ == ...`,
+  `r == self@.0`); in the CANDIDATE redefine `view` for the new layout so it maps to the same
+  abstract value. Every method of that type becomes part of the check.
+- A `@` pin on a type whose layout did not change needs a lossless view (`*self` or the tuple of
+  all its fields).
+- Banned in verus! blocks: assume, admit, assume_specification, external, uninterp, axiom, cfg.
+  Exception (black box): a crate function Verus cannot handle may be marked
+  `#[verifier::external_body]` in the ORIGINAL with NO requires/ensures; it must stay byte-identical,
+  and nothing it returns can be proved, so outputs must not depend on it.
+- No `unsafe`, no SIMD intrinsics, no new dependencies.
+- {requires_rule}
+
+## Reviewed std specs
+Module `vopt_std_specs` has reviewed specs for std functions vstd lacks: {std_specs}
+(read {std_specs_file}). You may call them; you may NOT add specs.
+
+## Reference
+Verus guide: {guide}  (read it first)
+vstd specs/lemmas index: {index}  (grep it; it is large)
+
+{facts}
+
+## Finish
+Submit one of:
+- `DONE: <what you changed, the speedup the check reported>` (leave the CANDIDATE at your best
+  proved version; the orchestrator re-runs every check);
+- `NO_IMPROVEMENT: <what you tried>`;
+- `UNSUITABLE: <reason>` early if the code cannot be lifted (e.g. outputs depend on floats or
+  atomic loads, or it calls unsupported std functions on every path).
+"""
+
+
+def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = "") -> str:
+    return REGION_TASK.format(
+        pkg=st.pkg,
+        pkg_dir=st.pkg_dir,
+        orig=st.repo,
+        cand=cand,
+        target=st.target,
+        file=st.file,
+        idea=f"Survey idea: {idea}" if idea else "",
+        harness_file=harness_file,
+        check=check_cmd,
+        requires_rule=ALLOW_REQUIRES if st.allow_requires else NO_REQUIRES,
+        std_specs=", ".join(std_spec_names()) or "(none)",
+        std_specs_file=st.path(st.pkg_dir) / "src" / "vopt_std_specs.rs",
+        guide=GUIDE,
+        index=VSTD_INDEX,
+        facts=VERUS_FACTS,
+    )

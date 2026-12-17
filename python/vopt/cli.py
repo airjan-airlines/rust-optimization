@@ -278,6 +278,84 @@ def crate_short(e: dict) -> str:
     return ""
 
 
+def cmd_region(a: argparse.Namespace) -> int:
+    from .crate.region import make_run
+    from .store import RunLog
+
+    ensure_vlab(lambda s: print(s, file=sys.stderr))
+    repo = Path(a.repo).resolve()
+    opts = {
+        "model": a.model,
+        "reasoningEffort": a.effort,
+        "proposer": "openai",
+        "survey": a.survey,
+        "maxTargets": a.max_targets,
+        "minGainPct": a.min_gain,
+        "surveySteps": a.survey_steps,
+        "regionSteps": a.steps,
+        "vstdPath": a.vstd_path,
+        "skipCrateTests": a.skip_crate_tests,
+        "skipCrateBenches": a.skip_crate_benches,
+        "surveyHint": a.survey_hint or "",
+        "allowRequires": a.allow_requires,
+    }
+    run_id = new_run_id(f"region-{repo.name}-{a.pkg}")
+    (RUNS / "crate").mkdir(parents=True, exist_ok=True)
+    log = RunLog(run_id, RUNS / "crate" / f"{run_id}.jsonl")
+    if not a.quiet:
+        log.subscribe(lambda e: (lambda s: s and print(s, flush=True))(region_short(e)))
+    run = make_run()(repo, a.pkg, opts, log, None)
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: run.stop.set())
+    targets = None
+    if a.target:
+        targets = []
+        for t in a.target:
+            f, _, fn = t.partition(":")
+            targets.append({"file": f, "fn": fn, "idea": a.idea or ""})
+    summary = run.run(targets)
+    slim = {**summary, "targets": [{k: v for k, v in t.items() if k != "patch"} for t in summary.get("targets", [])]}
+    print("\n" + json.dumps(slim, indent=2)[:8000])
+    print(f"log: runs/crate/{run_id}.jsonl\nwork: {run.run_dir}")
+    return 0 if summary.get("status") != "error" else 1
+
+
+def region_short(e: dict) -> str:
+    t = e.get("t")
+    if t == "stage_result" and e.get("stage") in ("lift-check", "opt-check", "crate-benches", "finalize"):
+        r = e.get("result") or {}
+        from .crate.region import format_stages
+
+        body = format_stages(r.get("stages", []), e["stage"]) if r.get("stages") else str(r.get("detail") or "")[:600]
+        return f"  {'✓' if e['ok'] else '✗'} {e['stage']} {e['ms']}ms\n" + "\n".join("      " + l for l in body.splitlines()[:40])
+    if t == "target_finished":
+        bits = []
+        if e.get("proofScope") == "conditional":
+            bits.append("under its requires; callers not checked")
+        if e.get("trustedSpecs"):
+            bits.append("trusts reviewed std specs: " + ", ".join(e["trustedSpecs"]))
+        if e.get("blackBoxes"):
+            bits.append("black boxes: " + ", ".join(e["blackBoxes"]))
+        scope = f" ({'; '.join(bits)})" if bits else ""
+        if e.get("accepted"):
+            return f"══ {e.get('target')}: x{e.get('speedup')} ({e.get('measure')}) proved{scope}; changed {len(e.get('changed') or [])} fns, proved at {', '.join(e.get('exposed') or [])}"
+        return f"══ {e.get('target')}: not accepted ({e.get('reason')})"
+    return crate_short(e)
+
+
+def cmd_region_check(a: argparse.Namespace) -> int:
+    from .crate.region import format_stages, lift_stages, opt_stages
+    from .crate.ws import State
+
+    st = State.load(Path(a.run_dir))
+    if a.phase == "lift":
+        res = lift_stages(st, quick=not a.full)
+    else:
+        res = opt_stages(st, quick=not a.full, bench=not a.no_bench)
+    print(format_stages(res, a.phase))
+    return 0 if res and all(r["ok"] for r in res) else 1
+
+
 def cmd_crate_check(a: argparse.Namespace) -> int:
     from .crate.pipeline import check, format_check
     from .crate.ws import State
@@ -320,6 +398,31 @@ def main(argv: Optional[list[str]] = None) -> int:
     k.add_argument("--effort", default="high")
     k.add_argument("--quiet", action="store_true")
     k.set_defaults(func=cmd_crate)
+    rg = sub.add_parser("region", help="optimize across functions inside a real crate (proved at the boundary)")
+    rg.add_argument("repo")
+    rg.add_argument("--pkg", required=True)
+    rg.add_argument("--target", action="append", help="FILE:FN starting point (repeatable); default: survey")
+    rg.add_argument("--idea", help="optional hint for the agent")
+    rg.add_argument("--survey", type=int, default=3)
+    rg.add_argument("--survey-hint")
+    rg.add_argument("--max-targets", type=int, default=1)
+    rg.add_argument("--min-gain", type=float, default=5.0)
+    rg.add_argument("--steps", type=int, default=150)
+    rg.add_argument("--survey-steps", type=int, default=40)
+    rg.add_argument("--vstd-path")
+    rg.add_argument("--skip-crate-tests", action="store_true")
+    rg.add_argument("--skip-crate-benches", action="store_true")
+    rg.add_argument("--allow-requires", action="store_true")
+    rg.add_argument("--model", default=DEFAULT_MODEL)
+    rg.add_argument("--effort", default="high")
+    rg.add_argument("--quiet", action="store_true")
+    rg.set_defaults(func=cmd_region)
+    rc = sub.add_parser("region-check", help="(used by the region agent) run the region-mode checks")
+    rc.add_argument("run_dir")
+    rc.add_argument("--phase", choices=["lift", "opt"], required=True)
+    rc.add_argument("--full", action="store_true")
+    rc.add_argument("--no-bench", action="store_true")
+    rc.set_defaults(func=cmd_region_check)
     cc = sub.add_parser("crate-check", help="(used by the lift agent) run the crate-mode checks")
     cc.add_argument("run_dir")
     cc.add_argument("--only", choices=["spec", "erasure", "verus", "equiv"])

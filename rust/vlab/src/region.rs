@@ -401,16 +401,79 @@ pub(crate) fn lossy_view_problems(views: &BTreeMap<String, bool>, f: &verus_syn:
     out
 }
 
-/// For every crate type with a `View` impl inside `verus!`: is the view the identity (`*self`)?
-fn views_of(vs: &[VFn]) -> BTreeMap<String, bool> {
+/// Field names of every struct in the package (inside or outside `verus!`).
+fn struct_fields(pdir: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out = BTreeMap::new();
+    fn plain(items: &[syn::Item], out: &mut BTreeMap<String, Vec<String>>) {
+        for it in items {
+            match it {
+                syn::Item::Struct(s) => {
+                    let f: Vec<String> = s.fields.iter().enumerate().map(|(i, f)| f.ident.as_ref().map(|x| x.to_string()).unwrap_or_else(|| i.to_string())).collect();
+                    out.insert(s.ident.to_string(), f);
+                }
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        plain(inner, out)
+                    }
+                }
+                syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => {
+                    if let Ok(vf) = verus_syn::parse2::<verus_syn::File>(m.mac.tokens.clone()) {
+                        fn vwalk(items: &[verus_syn::Item], out: &mut BTreeMap<String, Vec<String>>) {
+                            for it in items {
+                                match it {
+                                    verus_syn::Item::Struct(s) => {
+                                        let f: Vec<String> = s.fields.iter().enumerate().map(|(i, f)| f.ident.as_ref().map(|x| x.to_string()).unwrap_or_else(|| i.to_string())).collect();
+                                        out.insert(s.ident.to_string(), f);
+                                    }
+                                    verus_syn::Item::Mod(m) => {
+                                        if let Some((_, inner)) = &m.content {
+                                            vwalk(inner, out)
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        vwalk(&vf.items, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for p in rs_files(pdir) {
+        if let Ok(src) = std::fs::read_to_string(&p) {
+            if let Ok(f) = syn::parse_file(&src) {
+                plain(&f.items, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// For every crate type with a `View` impl inside `verus!`: is the view lossless? Accepted:
+/// `*self`, or a tuple of exactly the type's fields (`(self.a, self.b)`), each once.
+fn views_of_with(vs: &[VFn], fields: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, bool> {
     vs.iter()
         .filter(|v| v.name == "view" && is_mode_spec(&v.item) && v.owner.is_some())
         .map(|v| {
+            let owner = v.owner.clone().unwrap();
             let body = vtoks(&v.item.block).replace(' ', "");
-            (v.owner.clone().unwrap(), body == "{*self}" || body == "{self.clone()}")
+            let mut ok = body == "{*self}" || body == "{self.clone()}";
+            if !ok {
+                if let Some(inner) = body.strip_prefix("{(").and_then(|b| b.strip_suffix(")}")) {
+                    let mut got: Vec<String> = inner.split(',').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+                    let mut want: Vec<String> = fields.get(&owner).cloned().unwrap_or_default().into_iter().map(|f| format!("self.{f}")).collect();
+                    got.sort();
+                    want.sort();
+                    ok = !want.is_empty() && got == want;
+                }
+            }
+            (owner, ok)
         })
         .collect()
 }
+
 
 /// Lossy-view problems for one target fn, scanning the package's sources for View impls
 /// (single-function mode).
@@ -423,7 +486,133 @@ pub fn view_problems_for(pkg_dir: &Path, f: &verus_syn::ItemFn, owner: &Option<S
             }
         }
     }
-    lossy_view_problems(&views_of(&vs), f, owner, label, &BTreeSet::new())
+    lossy_view_problems(&views_of_with(&vs, &struct_fields(pkg_dir)), f, owner, label, &BTreeSet::new())
+}
+
+
+// ------------------------------------------------------------------ black boxes and bans
+
+/// A crate fn Verus cannot handle may be marked `#[verifier::external_body]` in the original,
+/// with no requires/ensures: Verus then knows nothing about its result (so no output that depends
+/// on it can be proved), but code around it can be. (name, owner, file, tokens, line range)
+fn black_boxes(vs: &[VFn]) -> Vec<(VFn, String, (usize, usize))> {
+    vs.iter()
+        .filter(|v| v.item.attrs.iter().any(|a| vtoks(a).replace(' ', "").contains("external_body")))
+        .map(|v| {
+            let sp = verus_syn::spanned::Spanned::span(&v.item);
+            (v.clone(), vtoks(&v.item), (sp.start().line, sp.end().line))
+        })
+        .collect()
+}
+
+fn label_of(v: &VFn) -> String {
+    match &v.owner {
+        Some(o) => format!("{o}::{}", v.name),
+        None => v.name.clone(),
+    }
+}
+
+/// Banned constructs in the package's verus! blocks, except the `external_body` attribute of an
+/// allowed black box (no requires/ensures; `allowed` = labels the original declared).
+fn bans(pdir: &Path, vs: &[VFn], allowed: Option<&BTreeMap<String, String>>) -> (Vec<String>, Vec<String>) {
+    let mut problems = vec![];
+    let mut boxes = vec![];
+    let bb = black_boxes(vs);
+    for (v, toks, _) in &bb {
+        let l = label_of(v);
+        let sp = crate::verus::entry_spec(&v.item);
+        if !sp.requires.is_empty() || !sp.ensures.is_empty() {
+            problems.push(format!("`{l}`: an external_body black box may not have requires/ensures (they would be unchecked assumptions)"));
+        }
+        if let Some(a) = allowed {
+            match a.get(&l) {
+                Some(t) if t == toks => {}
+                Some(_) => problems.push(format!("`{l}`: a black box (external_body) must stay exactly as in the original (its code is not verified)")),
+                None => problems.push(format!("`{l}`: new external_body black box; only the original may declare them (in the lift)")),
+            }
+        }
+        boxes.push(l);
+    }
+    for p in rs_files(pdir) {
+        let rel = p.strip_prefix(pdir).unwrap_or(&p).to_string_lossy().to_string();
+        // the reviewed std specs (trusted, checked byte-for-byte by the orchestrator)
+        if p.file_name().map(|n| n == "vopt_std_specs.rs").unwrap_or(false) {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(&p) else { continue };
+        let Ok(f) = syn::parse_file(&src) else { continue };
+        let ranges: Vec<(usize, usize)> = bb.iter().filter(|(v, _, _)| v.file == rel).map(|(_, _, r)| *r).collect();
+        let mut ms = vec![];
+        verus_macros(&f.items, &mut ms);
+        for ts in ms {
+            for v in crate::verus::banned_violations(ts, true) {
+                let j = serde_json::to_value(&v).unwrap_or_default();
+                let line = j["line"].as_u64().unwrap_or(0) as usize;
+                let msg = j["msg"].as_str().unwrap_or("").to_string();
+                if msg.contains("external") && ranges.iter().any(|(a, b)| *a <= line && line <= *b) {
+                    continue;
+                }
+                problems.push(format!("{rel} line {line}: {msg}"));
+            }
+        }
+    }
+    (problems, boxes)
+}
+
+/// Lift phase: the original copy, with specs. No banned constructs (black boxes allowed); the
+/// entry fn has a contract pinning every output (no requires unless allowed).
+pub fn lift(lifted: &Path, pkg_dir: &str, entries: &[String], allow_requires: bool) -> Value {
+    let pdir = lifted.join(pkg_dir);
+    let mut vs = vec![];
+    let mut problems = vec![];
+    for p in rs_files(&pdir) {
+        let rel = p.strip_prefix(&pdir).unwrap_or(&p).to_string_lossy().to_string();
+        if let Ok(src) = std::fs::read_to_string(&p) {
+            match verus_fns_in(&src, &rel) {
+                Ok(v) => vs.extend(v),
+                Err(e) => problems.push(e),
+            }
+        }
+    }
+    let (bp, boxes) = bans(&pdir, &vs, None);
+    problems.extend(bp);
+    let views = views_of_with(&vs, &struct_fields(&pdir));
+    let mut conditional = false;
+    let mut contracts = vec![];
+    for e in entries {
+        let (owner, name) = match e.rsplit_once("::") {
+            Some((o, n)) => (Some(o.rsplit("::").next().unwrap_or(o).to_string()), n.to_string()),
+            None => (None, e.clone()),
+        };
+        let hits: Vec<&VFn> = vs.iter().filter(|v| v.name == name && v.owner == owner && is_mode_exec(&v.item)).collect();
+        let Some(v) = hits.first() else {
+            problems.push(format!("`{e}` is not inside a `verus!` block"));
+            continue;
+        };
+        let sp = crate::verus::entry_spec(&v.item);
+        if !sp.requires.is_empty() {
+            conditional = true;
+            if !allow_requires {
+                problems.push(format!("`{e}` must not have `requires`: its callers are outside Verus, so a precondition would be an unchecked assumption"));
+            }
+        }
+        match crate::verus::outputs(&v.item) {
+            Err(m) => problems.push(format!("`{e}`: {m}")),
+            Ok(outs) => {
+                if outs.is_empty() {
+                    problems.push(format!("`{e}` has no outputs to pin"));
+                }
+                for o in &outs {
+                    if !sp.ensures.iter().any(|c| crate::verus::pins(c, o, &outs)) {
+                        problems.push(format!("`{e}`: no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`, with `old(..)` for initial values of `&mut` parameters)"));
+                    }
+                }
+            }
+        }
+        problems.extend(lossy_view_problems(&views, &v.item, &owner, e, &BTreeSet::new()));
+        contracts.push(json!({ "fn": e, "spec": sp }));
+    }
+    json!({ "ok": problems.is_empty(), "problems": problems, "contracts": contracts, "blackBoxes": boxes, "conditional": conditional })
 }
 
 // ------------------------------------------------------------------ check
@@ -594,18 +783,21 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
                 Ok(v) => vs.extend(v),
                 Err(e) => problems.push(format!("{side}: {e}")),
             }
-            if side == "candidate" {
-                if let Ok(f) = syn::parse_file(&src) {
-                    let mut ms = vec![];
-                    verus_macros(&f.items, &mut ms);
-                    for ts in ms {
-                        for v in crate::verus::banned_violations(ts, true) {
-                            let j = serde_json::to_value(&v).unwrap_or_default();
-                            problems.push(format!("{rel} line {}: {}", j["line"], j["msg"].as_str().unwrap_or("")));
-                        }
-                    }
-                }
-            }
+        }
+    }
+    for p in rs_files(&pdir_l).into_iter().filter(|p| p.file_name().map(|n| n == "vopt_std_specs.rs").unwrap_or(false)) {
+        let rel = p.strip_prefix(&pdir_l).unwrap_or(&p).to_path_buf();
+        if std::fs::read(&p).ok() != std::fs::read(pdir_k.join(&rel)).ok() {
+            problems.push(format!("{}: the reviewed std specs must not change", rel.display()));
+        }
+    }
+    let allowed_boxes: BTreeMap<String, String> = black_boxes(&vl).into_iter().map(|(v, t, _)| (label_of(&v), t)).collect();
+    let (bp, boxes) = bans(&pdir_k, &vk, Some(&allowed_boxes));
+    problems.extend(bp);
+    // a black box's code is not verified: it must be unchanged
+    for (v, _, _) in black_boxes(&vl) {
+        if cset.iter().any(|(k, _)| meta(k).map(|e| e.name == v.name && e.owner == v.owner).unwrap_or(false)) {
+            problems.push(format!("`{}`: black boxes (external_body) are not verified, so their code must not change", label_of(&v)));
         }
     }
     // tests and benches are read-only
@@ -624,6 +816,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
     let find = |vs: &[VFn], owner: &Option<String>, name: &str, exec: bool| -> Vec<VFn> {
         vs.iter().filter(|v| v.name == name && &v.owner == owner && (is_mode_exec(&v.item) == exec)).cloned().collect()
     };
+    let views_l = views_of_with(&vl, &struct_fields(&pdir_l));
     let mut spec_roots: BTreeSet<String> = BTreeSet::new();
     let mut contracts: Vec<Value> = vec![];
     let mut conditional = false;
@@ -661,7 +854,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
                 }
             }
         }
-        problems.extend(lossy_view_problems(&views_of(&vl), &lf.item, &e.owner, &label, &refined_types));
+        problems.extend(lossy_view_problems(&views_l, &lf.item, &e.owner, &label, &refined_types));
         let k = find(&vk, &e.owner, &e.name, true);
         match k.as_slice() {
             [kf] => {
@@ -747,6 +940,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
         "frozenSpecs": frozen_specs,
         "refinedTypes": refined_types,
         "conditional": conditional,
+        "blackBoxes": boxes,
         "unchanged": cset.is_empty() && touched_names.is_empty() && touched_headers.is_empty(),
     })
 }
@@ -1156,4 +1350,77 @@ pub fn splice(pristine: &Path, lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &
         problems.push(format!("could not place these changes in the original files: {missing:?}"));
     }
     json!({ "ok": problems.is_empty(), "problems": problems, "files": written })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vfns(src: &str) -> Vec<VFn> {
+        verus_fns_in(src, "lib.rs").unwrap()
+    }
+
+    const SRC: &str = r#"
+verus! {
+pub struct A { x: u64, y: u64 }
+impl View for A { type V = (u64, u64); closed spec fn view(&self) -> (u64, u64) { (self.y, self.x) } }
+pub struct B { x: u64, y: u64 }
+impl View for B { type V = u64; closed spec fn view(&self) -> u64 { self.x } }
+pub struct C { x: u64 }
+impl View for C { type V = C; open spec fn view(&self) -> C { *self } }
+impl B {
+    pub fn bump(&mut self) ensures final(self)@ == old(self)@ { }
+    pub fn bump2(&mut self) ensures final(self) == *old(self) { }
+}
+}
+"#;
+
+    #[test]
+    fn lossless_views() {
+        let vs = vfns(SRC);
+        let mut fields = BTreeMap::new();
+        fields.insert("A".to_string(), vec!["x".to_string(), "y".to_string()]);
+        fields.insert("B".to_string(), vec!["x".to_string(), "y".to_string()]);
+        fields.insert("C".to_string(), vec!["x".to_string()]);
+        let v = views_of_with(&vs, &fields);
+        assert_eq!(v.get("A"), Some(&true), "tuple of all fields (any order) is lossless");
+        assert_eq!(v.get("B"), Some(&false), "a view dropping `y` is lossy");
+        assert_eq!(v.get("C"), Some(&true), "*self is lossless");
+    }
+
+    #[test]
+    fn view_pins_through_lossy_views_are_rejected() {
+        let vs = vfns(SRC);
+        let mut fields = BTreeMap::new();
+        fields.insert("B".to_string(), vec!["x".to_string(), "y".to_string()]);
+        let views = views_of_with(&vs, &fields);
+        let bump = vs.iter().find(|v| v.name == "bump").unwrap();
+        let bump2 = vs.iter().find(|v| v.name == "bump2").unwrap();
+        let owner = Some("B".to_string());
+        assert_eq!(lossy_view_problems(&views, &bump.item, &owner, "B::bump", &BTreeSet::new()).len(), 1);
+        assert!(lossy_view_problems(&views, &bump2.item, &owner, "B::bump2", &BTreeSet::new()).is_empty(), "a concrete pin is fine");
+        let refined: BTreeSet<String> = ["B".to_string()].into();
+        assert!(lossy_view_problems(&views, &bump.item, &owner, "B::bump", &refined).is_empty(), "allowed when B's layout changed");
+    }
+
+    #[test]
+    fn test_code_is_collected() {
+        let t = test_items("fn a() {}\n#[cfg(test)]\nmod tests { #[test] fn t() {} }\n#[test]\nfn u() {}\n");
+        assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn module_tree_follows_mod_decls() {
+        let d = std::env::temp_dir().join(format!("vlab-modtree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("src/a")).unwrap();
+        std::fs::write(d.join("src/lib.rs"), "mod a; mod b; mod inline { pub fn f() {} }").unwrap();
+        std::fs::write(d.join("src/a/mod.rs"), "mod c;").unwrap();
+        std::fs::write(d.join("src/a/c.rs"), "").unwrap();
+        std::fs::write(d.join("src/b.rs"), "").unwrap();
+        let mut got: Vec<String> = module_files(&d.join("src/lib.rs")).into_iter().map(|(_, p)| p).collect();
+        got.sort();
+        assert_eq!(got, vec!["", "a::", "a::c::", "b::"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

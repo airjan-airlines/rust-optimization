@@ -123,3 +123,28 @@ def test_fatal_agent_errors_stop_the_run():
     _check_agent({"exit_status": "TimeExceeded", "error": "took too long"})
     with pytest.raises(FatalAPIError):
         _check_agent({"exit_status": "RateLimitError", "error": "Your API key has reached its configured spend limit."})
+
+
+def test_region_first_diff_names_the_input():
+    from vopt.crate.region import _first_diff
+
+    a = "case 0 in=[1]\ncase 0 out=2\ncase 1 in=[3]\ncase 1 out=6\n"
+    b = "case 0 in=[1]\ncase 0 out=2\ncase 1 in=[3]\ncase 1 out=7\n"
+    d = _first_diff(a, b)
+    assert "in=[3]" in d and "out=6" in d and "out=7" in d
+    assert _first_diff(a, a) is None
+
+
+def test_region_task_renders():
+    from pathlib import Path
+
+    from vopt.crate import prompts
+
+    class S:
+        pkg, pkg_dir, repo, target, file, allow_requires = "p", ".", "/r", "t", "f.rs", False
+
+        def path(self, x=""):
+            return Path("/r") / x
+
+    t = prompts.region_task(S(), "CHECK", "/c", "f.rs", "an idea")
+    assert "CHECK --phase lift" in t and "CHECK --phase opt" in t and "/c" in t and "an idea" in t

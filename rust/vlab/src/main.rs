@@ -92,6 +92,18 @@ enum Cmd {
         #[arg(long, default_value_t = 900)]
         timeout: u64,
     },
+    /// Region mode, lift phase: bans (black boxes allowed) and the entry contracts of the original
+    RegionLift {
+        #[arg(long)]
+        lifted: PathBuf,
+        #[arg(long)]
+        pkg_dir: String,
+        /// entry fn (`name` or `Type::name`); repeatable
+        #[arg(long = "entry")]
+        entries: Vec<String>,
+        #[arg(long)]
+        allow_requires: bool,
+    },
     /// Region mode: write plain-Rust copies of the changed original files with the candidate's
     /// erased code spliced in
     RegionSplice {
@@ -205,6 +217,7 @@ fn main() {
             }
             Cmd::CrateSpec { file, target, candidate, allow_requires, pkg_dir } => krate::spec(&file, &target, candidate.as_deref(), allow_requires, pkg_dir.as_deref()),
             Cmd::RegionCheck { lifted, cand, pkg, pkg_dir, allow_requires, timeout } => region::check(&lifted, &cand, &pkg, &pkg_dir, allow_requires, Duration::from_secs(timeout)),
+            Cmd::RegionLift { lifted, pkg_dir, entries, allow_requires } => region::lift(&lifted, &pkg_dir, &entries, allow_requires),
             Cmd::RegionSplice { pristine, lifted, cand, pkg, pkg_dir, lib, out, timeout } => region::splice(&pristine, &lifted, &cand, &pkg, &pkg_dir, &lib, &out, Duration::from_secs(timeout)),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {
