@@ -468,7 +468,7 @@ class CrateRun:
 # ------------------------------------------------------------------ helpers
 
 
-FATAL_AGENT = re.compile(r"spend limit|insufficient_quota|AuthenticationError|PermissionDenied|invalid api key|api key has expired|\b401\b|\b403\b", re.I)
+FATAL_AGENT = re.compile(r"spend limit|no credits remaining|insufficient_quota|AuthenticationError|PermissionDenied|invalid api key|api key has expired|\b401\b|\b403\b", re.I)
 
 
 class FatalAPIError(RuntimeError):
@@ -478,7 +478,7 @@ class FatalAPIError(RuntimeError):
 def _check_agent(r: dict) -> None:
     """An agent that died on a billing/auth error did not find "nothing": stop the run."""
     if r.get("exit_status") not in ("Submitted",) and FATAL_AGENT.search(str(r.get("error") or "")):
-        raise FatalAPIError(f"OpenAI API: {str(r.get('error'))[:300]}")
+        raise FatalAPIError(f"model API: {str(r.get('error'))[:300]}")
 
 
 class _Ctx:

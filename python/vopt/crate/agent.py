@@ -6,6 +6,7 @@ every check itself afterwards, so nothing the agent reports is trusted.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -20,7 +21,7 @@ script that replaces an exact string and asserts it was found, or `sed -i ''` on
 Never edit files outside the scratch copy. Never run `cargo clean` or delete target dirs.
 Keep command output short (pipe through head/tail).
 
-When the task is done, submit with one command of exactly this shape, and nothing else in it:
+When the task is done, submit by CALLING THE bash TOOL with one command of exactly this shape, and nothing else in it:
 echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && cat <<'VOPT_END'
 <final answer>
 VOPT_END
@@ -68,6 +69,36 @@ def _obs_text(o: dict) -> str:
     return str(o)[:3000]
 
 
+SUBMIT_RE = re.compile(r"echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\s*&&\s*cat <<'?VOPT_END'?\n(.*?)\n?VOPT_END", re.S)
+
+
+def _text_submission(output: list) -> Optional[str]:
+    for item in output:
+        d = item if isinstance(item, dict) else (item.model_dump() if hasattr(item, "model_dump") else {})
+        if d.get("type") != "message":
+            continue
+        for c in d.get("content") or []:
+            m = SUBMIT_RE.search((c or {}).get("text") or "")
+            if m:
+                return m.group(1) + "\n"
+    return None
+
+
+GROQ_BASE = "https://api.groq.com/openai/v1"
+
+
+def resolve_model(model: str) -> tuple[str, dict]:
+    """`groq/<id>` runs on Groq's OpenAI-compatible Responses API (key: GROQ_API_KEY);
+    anything else on OpenAI (`gpt-...` or `openai/gpt-...`). Groq has no reasoning summaries."""
+    if model.startswith("groq/"):
+        key = os.environ.get("GROQ_API_KEY")
+        if not key:
+            raise RuntimeError("GROQ_API_KEY is not set (put it in .env)")
+        # Groq caps replies at 3072 tokens unless asked; reasoning alone can use that up
+        return f"openai/{model[len('groq/'):]}", {"api_base": GROQ_BASE, "api_key": key, "max_output_tokens": 32768}
+    return (model if model.startswith("openai/") else f"openai/{model}"), {}
+
+
 def run_agent(
     task: str,
     cwd: Path,
@@ -87,7 +118,7 @@ def run_agent(
     os.environ.setdefault("MSWEA_COST_TRACKING", "ignore_errors")
     from minisweagent.agents.default import DefaultAgent
     from minisweagent.environments.local import LocalEnvironment
-    from minisweagent.exceptions import LimitsExceeded
+    from minisweagent.exceptions import FormatError, LimitsExceeded, Submitted
     from minisweagent.models.litellm_response_model import LitellmResponseModel
 
     class CleanModel(LitellmResponseModel):
@@ -103,9 +134,21 @@ def run_agent(
 
             return [clean(i) for i in super()._prepare_messages_for_api(messages)]
 
+        def _parse_actions(self, response):
+            # some models (gpt-oss on Groq) write the submit command as plain text instead of a
+            # bash call; accept it rather than looping on format errors
+            try:
+                return super()._parse_actions(response)
+            except FormatError:
+                sub = _text_submission(getattr(response, "output", []) or [])
+                if sub is None:
+                    raise
+                raise Submitted({"role": "exit", "content": sub, "extra": {"exit_status": "Submitted", "submission": sub}})
+
+    name, extra = resolve_model(model)
     m = CleanModel(
-        model_name=model if "/" in model else f"openai/{model}",
-        model_kwargs={"reasoning": {"effort": effort, "summary": "auto"}},
+        model_name=name,
+        model_kwargs={"reasoning": {"effort": effort, **({} if extra else {"summary": "auto"})}, **extra},
         cost_tracking="ignore_errors",
         observation_template=OBSERVATION,
     )
