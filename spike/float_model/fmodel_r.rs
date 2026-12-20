@@ -56,6 +56,64 @@ pub proof fn lemma_fields(x: f64, b: u64)
         x.is_sign_negative_spec() == (b >= 0x8000_0000_0000_0000u64),
 {}
 
+// ---------------------------------------------------------------- constants (proved)
+
+pub proof fn lemma_pow2_pos(n: nat)
+    ensures pow2(n) >= 1,
+    decreases n,
+{
+    if n > 0 { lemma_pow2_pos((n - 1) as nat); }
+}
+
+pub proof fn lemma_consts()
+    ensures
+        (0 as real) < ETA(), ETA() <= (1 as real),
+        MAXF() >= (9007199254740991 as real),
+        (0 as real) < U(), U() <= (1 as real) / (1024 as real),
+        (0 as real) < UT(), UT() <= U(),
+{
+    lemma_pow2_pos(1075);
+    lemma_pow2_pos(971);
+    assert(ETA() == (1 as real) / (pow2(1075) as real));
+    assert((1 as real) / (pow2(1075) as real) <= (1 as real)) by (nonlinear_arith) requires pow2(1075) >= 1;
+    assert((1 as real) / (pow2(1075) as real) > (0 as real)) by (nonlinear_arith) requires pow2(1075) >= 1;
+    assert(MAXF() == (9007199254740991 as real) * (pow2(971) as real));
+    assert((9007199254740991 as real) * (pow2(971) as real) >= (9007199254740991 as real)) by (nonlinear_arith) requires pow2(971) >= 1;
+    lemma_u();
+    reveal(UT);
+    assert(U() / ((1 as real) + U()) <= U()) by (nonlinear_arith) requires (0 as real) < U();
+    assert(U() / ((1 as real) + U()) > (0 as real)) by (nonlinear_arith) requires (0 as real) < U();
+}
+
+// ---------------------------------------------------------------- literals (proved)
+
+pub proof fn lit_two() ensures fval(2.0f64) == (2 as real), fin(2.0f64) {
+    reveal(fval);
+    lemma_fields(2.0f64, 0x4000_0000_0000_0000u64);
+    assert(((0x4000_0000_0000_0000u64 >> 52u64) & 0x7ffu64) == 1024u64) by (compute);
+    assert((0x4000_0000_0000_0000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0u64) by (compute);
+    assert(p2(1024 - 1075) == (1 as real) / (pow2(51) as real));
+    assert(pow2(51) == 0x8_0000_0000_0000nat) by (compute_only);
+    assert((0x10_0000_0000_0000 as real) * ((1 as real) / (0x8_0000_0000_0000 as real)) == (2 as real)) by (nonlinear_arith);
+}
+
+pub proof fn lit_half() ensures fval(0.5f64) == (1 as real) / (2 as real), fin(0.5f64) {
+    reveal(fval);
+    lemma_fields(0.5f64, 0x3FE0_0000_0000_0000u64);
+    assert(((0x3FE0_0000_0000_0000u64 >> 52u64) & 0x7ffu64) == 1022u64) by (compute);
+    assert((0x3FE0_0000_0000_0000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0u64) by (compute);
+    assert(p2(1022 - 1075) == (1 as real) / (pow2(53) as real));
+    assert(pow2(53) == 0x20_0000_0000_0000nat) by (compute_only);
+    assert((0x10_0000_0000_0000 as real) * ((1 as real) / (0x20_0000_0000_0000 as real)) == (1 as real) / (2 as real)) by (nonlinear_arith);
+}
+
+pub proof fn lit_zero() ensures fval(0.0f64) == (0 as real), fin(0.0f64) {
+    reveal(fval);
+    lemma_fields(0.0f64, 0u64);
+    assert(((0u64 >> 52u64) & 0x7ffu64) == 0u64) by (compute);
+    assert((0u64 & 0xF_FFFF_FFFF_FFFFu64) == 0u64) by (compute);
+}
+
 // ---------------------------------------------------------------- trusted: rounding is a function
 
 /// Round-to-nearest-even of an exact real (an unknown function; only its properties below).
