@@ -103,6 +103,9 @@ enum Cmd {
         entries: Vec<String>,
         #[arg(long)]
         allow_requires: bool,
+        /// package name: enables the check for direct atomic operations in verus! code
+        #[arg(long)]
+        pkg: Option<String>,
     },
     /// Region mode: write plain-Rust copies of the changed original files with the candidate's
     /// erased code spliced in
@@ -217,7 +220,7 @@ fn main() {
             }
             Cmd::CrateSpec { file, target, candidate, allow_requires, pkg_dir } => krate::spec(&file, &target, candidate.as_deref(), allow_requires, pkg_dir.as_deref()),
             Cmd::RegionCheck { lifted, cand, pkg, pkg_dir, allow_requires, timeout } => region::check(&lifted, &cand, &pkg, &pkg_dir, allow_requires, Duration::from_secs(timeout)),
-            Cmd::RegionLift { lifted, pkg_dir, entries, allow_requires } => region::lift(&lifted, &pkg_dir, &entries, allow_requires),
+            Cmd::RegionLift { lifted, pkg_dir, entries, allow_requires, pkg } => region::lift(&lifted, pkg.as_deref(), &pkg_dir, &entries, allow_requires),
             Cmd::RegionSplice { pristine, lifted, cand, pkg, pkg_dir, lib, out, timeout } => region::splice(&pristine, &lifted, &cand, &pkg, &pkg_dir, &lib, &out, Duration::from_secs(timeout)),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {

@@ -217,6 +217,10 @@ fn vtoks<T: ToTokens>(t: &T) -> String {
 }
 
 fn verus_fns_in(src: &str, file: &str) -> Result<Vec<VFn>, String> {
+    // the trusted files are checked byte-for-byte, not as proof code
+    if TRUSTED_FILES.iter().any(|t| file == *t || file.ends_with(&format!("/{t}"))) {
+        return Ok(vec![]);
+    }
     let f = syn::parse_file(src).map_err(|e| format!("{file}: parse error: {e}"))?;
     let mut out = vec![];
     fn from_verus(items: &[verus_syn::Item], file: &str, out: &mut Vec<VFn>) {
@@ -262,6 +266,157 @@ fn verus_fns_in(src: &str, file: &str) -> Result<Vec<VFn>, String> {
     }
     walk(&f.items, file, &mut out)?;
     Ok(out)
+}
+
+/// Trusted files shipped by vopt: exempt from the bans, and must stay byte-identical.
+pub(crate) const TRUSTED_FILES: &[&str] = &["vopt_std_specs.rs", "vopt_atomic.rs"];
+
+fn uses_trace(f: &verus_syn::ItemFn) -> bool {
+    let t = f.to_token_stream().to_string().replace(' ', "");
+    t.contains("Tracked<&mutTrace>") || t.contains("Trace::new") || t.contains(".vopt_")
+}
+
+/// `Trace::new()` only as the first statement of a shim: `fn f(args) { let tracked mut t =
+/// Trace::new(); f_vopt_traced(args, Tracked(&mut t)) }`, and `f_vopt_traced` exists. A trace
+/// created anywhere else could record events that no contract pins.
+fn trace_rules(vs: &[VFn], side: &str) -> Vec<String> {
+    let mut problems = vec![];
+    for v in vs {
+        let label = label_of(v);
+        let toks = v.item.to_token_stream().to_string().replace(' ', "");
+        let n = toks.matches("Trace::new").count();
+        if n == 0 || v.file.ends_with("vopt_atomic.rs") {
+            continue;
+        }
+        let partner = format!("{}{}", v.name, crate::krate::TRACED_SUFFIX);
+        let stmts: Vec<String> = v.item.block.stmts.iter().map(|s| s.to_token_stream().to_string().replace(' ', "")).collect();
+        let shim = n == 1
+            && stmts.len() == 2
+            && stmts[0].starts_with("lettrackedmut")
+            && stmts[0].ends_with("Trace::new();")
+            && stmts[1].contains(&partner)
+            && vs.iter().any(|w| w.name == partner && w.owner == v.owner);
+        if !shim {
+            problems.push(format!(
+                "{side}: `{label}`: `Trace::new()` is only allowed in a shim (`let tracked mut t = Trace::new(); {partner}(.., Tracked(&mut t))` as the whole body, with `{partner}` next to it); a trace created elsewhere would hide atomic operations from the contracts"
+            ));
+        }
+    }
+    problems
+}
+
+/// Direct atomic operations (not through the `vopt_*` wrappers) inside `verus!` code: their
+/// effects would be missing from the trace. Uses rustc's MIR, where every call is resolved to its
+/// real type (so `slice::swap` is not confused with `AtomicU32::swap`).
+pub fn direct_atomic_calls(dir: &Path, pkg: &str, pkg_dir: &str, timeout: Duration) -> Vec<String> {
+    let pdir = dir.join(pkg_dir);
+    let mentions = rs_files(&pdir).iter().any(|p| {
+        !p.file_name().map(|n| n == "vopt_atomic.rs").unwrap_or(false) && std::fs::read_to_string(p).map(|s| s.contains("Atomic") || s.contains("atomic::")).unwrap_or(false)
+    });
+    if !mentions {
+        return vec![];
+    }
+    let o = crate::proc::run_env(
+        "cargo",
+        &["rustc", "-p", pkg, "--lib", "-q", "--profile", "check", "--", "-Zunpretty=mir", "-Zmir-include-spans=yes"],
+        &pdir,
+        timeout,
+        false,
+        &[("RUSTC_BOOTSTRAP", "1")],
+    );
+    if o.status != Some(0) {
+        return vec![format!("could not get MIR to check atomic operations:\n{}", o.stderr.chars().rev().take(3000).collect::<String>().chars().rev().collect::<String>())];
+    }
+    let allowed = ["new", "into_inner", "get_mut", "as_ptr", "default", "from", "from_mut"];
+    // verus! line ranges per file (paths as rustc prints them: relative to the workspace root)
+    let mut ranges: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut range_of = |file: &str| -> Vec<(usize, usize)> {
+        if let Some(r) = ranges.get(file) {
+            return r.clone();
+        }
+        let cands = [dir.join(file), pdir.join(file)];
+        let mut r = vec![];
+        for c in &cands {
+            if let Ok(src) = std::fs::read_to_string(c) {
+                if let Ok(f) = syn::parse_file(&src) {
+                    fn walk(items: &[syn::Item], out: &mut Vec<(usize, usize)>) {
+                        for it in items {
+                            match it {
+                                syn::Item::Macro(m) if m.mac.path.segments.last().map(|s| s.ident == "verus").unwrap_or(false) => {
+                                    let sp = syn::spanned::Spanned::span(m);
+                                    out.push((sp.start().line, sp.end().line));
+                                }
+                                syn::Item::Mod(m) => {
+                                    if let Some((_, inner)) = &m.content {
+                                        walk(inner, out)
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    walk(&f.items, &mut r);
+                }
+                break;
+            }
+        }
+        ranges.insert(file.to_string(), r.clone());
+        r
+    };
+    let mut out = vec![];
+    for line in o.stdout.lines() {
+        let hit = mir_atomic_call(line, &allowed);
+        let Some((what, file, ln)) = hit else { continue };
+        if file.ends_with("vopt_atomic.rs") {
+            continue;
+        }
+        if range_of(&file).iter().any(|(a, b)| *a <= ln && ln <= *b) {
+            let msg = if what.contains("fence") {
+                format!("{file}:{ln}: `{what}` inside verus! code: fences are not supported by the atomic trace yet")
+            } else {
+                format!("{file}:{ln}: direct atomic operation `{what}` inside verus! code; use the traced wrapper (`x.vopt_{}(.., Tracked(t))`) so the trace records it", what.rsplit("::").next().unwrap_or(""))
+            };
+            if !out.contains(&msg) {
+                out.push(msg);
+            }
+        }
+    }
+    out
+}
+
+/// One MIR line `_3 = Atomic::<u32>::store(..) -> [..]; // scope 0 at src/lib.rs:52:5: 52:54`
+/// -> (`Atomic::store`, `src/lib.rs`, 52) for atomic methods (except `allowed`) and fences.
+fn mir_atomic_call(line: &str, allowed: &[&str]) -> Option<(String, String, usize)> {
+    let (code, span) = line.split_once("// scope ")?;
+    let span = span.split_once(" at ")?.1;
+    let mut sp = span.split(':');
+    let file = sp.next()?.to_string();
+    let ln: usize = sp.next()?.trim().parse().ok()?;
+    let rhs = code.split_once(" = ")?.1.trim_start();
+    let callee = rhs.split('(').next()?;
+    // drop generic arguments: `Atomic::<u32>::store` -> `Atomic::store`
+    let mut plain = String::new();
+    let mut depth = 0;
+    for ch in callee.chars() {
+        match ch {
+            '<' => depth += 1,
+            '>' => depth -= 1,
+            _ if depth == 0 => plain.push(ch),
+            _ => {}
+        }
+    }
+    let segs: Vec<&str> = plain.split("::").filter(|s| !s.is_empty()).collect();
+    let last = *segs.last()?;
+    if segs.len() >= 2 && segs[segs.len() - 2].starts_with("Atomic") {
+        if allowed.contains(&last) {
+            return None;
+        }
+        return Some((format!("{}::{last}", segs[segs.len() - 2]), file, ln));
+    }
+    if (last == "fence" || last == "compiler_fence") && plain.contains("sync::atomic") {
+        return Some((last.to_string(), file, ln));
+    }
+    None
 }
 
 fn verus_macros(items: &[syn::Item], out: &mut Vec<TokenStream>) {
@@ -536,7 +691,7 @@ fn bans(pdir: &Path, vs: &[VFn], allowed: Option<&BTreeMap<String, String>>) -> 
     for p in rs_files(pdir) {
         let rel = p.strip_prefix(pdir).unwrap_or(&p).to_string_lossy().to_string();
         // the reviewed std specs (trusted, checked byte-for-byte by the orchestrator)
-        if p.file_name().map(|n| n == "vopt_std_specs.rs").unwrap_or(false) {
+        if p.file_name().map(|n| TRUSTED_FILES.contains(&n.to_string_lossy().as_ref())).unwrap_or(false) {
             continue;
         }
         let Ok(src) = std::fs::read_to_string(&p) else { continue };
@@ -561,7 +716,7 @@ fn bans(pdir: &Path, vs: &[VFn], allowed: Option<&BTreeMap<String, String>>) -> 
 
 /// Lift phase: the original copy, with specs. No banned constructs (black boxes allowed); the
 /// entry fn has a contract pinning every output (no requires unless allowed).
-pub fn lift(lifted: &Path, pkg_dir: &str, entries: &[String], allow_requires: bool) -> Value {
+pub fn lift(lifted: &Path, pkg: Option<&str>, pkg_dir: &str, entries: &[String], allow_requires: bool) -> Value {
     let pdir = lifted.join(pkg_dir);
     let mut vs = vec![];
     let mut problems = vec![];
@@ -576,6 +731,13 @@ pub fn lift(lifted: &Path, pkg_dir: &str, entries: &[String], allow_requires: bo
     }
     let (bp, boxes) = bans(&pdir, &vs, None);
     problems.extend(bp);
+    problems.extend(trace_rules(&vs, "original"));
+    if !boxes.is_empty() && vs.iter().any(|v| uses_trace(&v.item)) {
+        problems.push("black boxes (external_body) cannot be combined with atomic traces: a black box could perform atomic operations the trace does not record".into());
+    }
+    if let Some(pkg) = pkg {
+        problems.extend(direct_atomic_calls(lifted, pkg, pkg_dir, Duration::from_secs(900)));
+    }
     let views = views_of_with(&vs, &struct_fields(&pdir));
     let mut conditional = false;
     let mut contracts = vec![];
@@ -785,12 +947,13 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
             }
         }
     }
-    for p in rs_files(&pdir_l).into_iter().filter(|p| p.file_name().map(|n| n == "vopt_std_specs.rs").unwrap_or(false)) {
+    for p in rs_files(&pdir_l).into_iter().filter(|p| p.file_name().map(|n| TRUSTED_FILES.contains(&n.to_string_lossy().as_ref())).unwrap_or(false)) {
         let rel = p.strip_prefix(&pdir_l).unwrap_or(&p).to_path_buf();
         if std::fs::read(&p).ok() != std::fs::read(pdir_k.join(&rel)).ok() {
-            problems.push(format!("{}: the reviewed std specs must not change", rel.display()));
+            problems.push(format!("{}: the reviewed trusted files (std specs, atomic wrappers) must not change", rel.display()));
         }
     }
+    problems.extend(direct_atomic_calls(cand, pkg, pkg_dir, timeout));
     let allowed_boxes: BTreeMap<String, String> = black_boxes(&vl).into_iter().map(|(v, t, _)| (label_of(&v), t)).collect();
     let (bp, boxes) = bans(&pdir_k, &vk, Some(&allowed_boxes));
     problems.extend(bp);
@@ -810,6 +973,24 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
     for (f, items) in &tests_k {
         if !tests_l.contains_key(f) && !items.is_empty() {
             problems.push(format!("{f}: new test/bench code (tests and benchmarks are read-only)"));
+        }
+    }
+
+    // atomic-trace model: traces are created only in shims; the traced partner of every
+    // changed shim needs a frozen contract pinning its trace (like an exposed fn)
+    problems.extend(trace_rules(&vl, "original"));
+    problems.extend(trace_rules(&vk, "candidate"));
+    if !allowed_boxes.is_empty() && vk.iter().any(|v| uses_trace(&v.item)) {
+        problems.push("black boxes (external_body) cannot be combined with atomic traces: a black box could perform atomic operations the trace does not record".into());
+    }
+    for (k, _) in &cset {
+        let Some(n) = en.get(k) else { continue };
+        let partner = format!("{}{}", n.name, crate::krate::TRACED_SUFFIX);
+        if vk.iter().any(|v| v.name == partner && v.owner == n.owner) && !exposed_fns.iter().any(|e| e.name == partner && e.owner == n.owner) {
+            let mut pe = n.clone();
+            pe.name = partner.clone();
+            exposed.push(json!({ "key": format!("{k} (traced)"), "name": partner, "owner": n.owner, "why": "traced body of a changed shim", "reasons": ["its atomic trace is observable by other threads"] }));
+            exposed_fns.push(pe);
         }
     }
 
@@ -998,14 +1179,27 @@ fn module_files(root_file: &Path) -> Vec<(PathBuf, String)> {
 
 /// An erased item of K, printed as plain Rust. Impl items are printed with the impl's
 /// indentation stripped.
+/// Erased proof blocks leave `{}` statements behind; drop them from printed code.
+struct DropEmpty;
+impl syn::visit_mut::VisitMut for DropEmpty {
+    fn visit_block_mut(&mut self, b: &mut syn::Block) {
+        b.stmts.retain(|s| !matches!(s, syn::Stmt::Expr(syn::Expr::Block(eb), _) if eb.block.stmts.is_empty() && eb.label.is_none() && eb.attrs.is_empty()));
+        syn::visit_mut::visit_block_mut(self, b);
+    }
+}
+
 fn print_item(it: &syn::Item) -> String {
-    prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![it.clone()] }).trim_end().to_string()
+    let mut it = it.clone();
+    syn::visit_mut::VisitMut::visit_item_mut(&mut DropEmpty, &mut it);
+    prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![it] }).trim_end().to_string()
 }
 
 fn print_impl_item(head_impl: &syn::ItemImpl, ii: &syn::ImplItem) -> String {
     let mut im = head_impl.clone();
     im.attrs.clear();
-    im.items = vec![ii.clone()];
+    let mut ii = ii.clone();
+    syn::visit_mut::VisitMut::visit_impl_item_mut(&mut DropEmpty, &mut ii);
+    im.items = vec![ii];
     let txt = prettyplease::unparse(&syn::File { shebang: None, attrs: vec![], items: vec![syn::Item::Impl(im)] });
     let lines: Vec<&str> = txt.trim_end().lines().collect();
     if lines.len() < 2 {
@@ -1401,6 +1595,57 @@ impl B {
         assert!(lossy_view_problems(&views, &bump2.item, &owner, "B::bump2", &BTreeSet::new()).is_empty(), "a concrete pin is fine");
         let refined: BTreeSet<String> = ["B".to_string()].into();
         assert!(lossy_view_problems(&views, &bump.item, &owner, "B::bump", &refined).is_empty(), "allowed when B's layout changed");
+    }
+
+    #[test]
+    fn ghost_fold_restores_plain_code() {
+        // what rustc's erasure of a lifted shim + traced copy looks like
+        let erased = r#"
+            impl Counter {
+                pub fn record(&self, x: u32) -> u32 { self.record_vopt_traced(x, ::vstd::prelude::Tracked::assume_new_fallback(|| panic!())) }
+                fn record_vopt_traced(&self, x: u32, verus_tmp_t: Tracked<&mut Trace>) -> u32 {
+                    let h = self.hits.vopt_load(Ordering::Relaxed, ::vstd::prelude::Tracked::assume_new_fallback(|| panic!()));
+                    self.hits.vopt_store(h + 1, Ordering::Release, ::vstd::prelude::Tracked::assume_new_fallback(|| panic!()));
+                    helper_vopt_traced(x);
+                    h
+                }
+            }
+        "#;
+        let plain = r#"
+            impl Counter {
+                pub fn record(&self, x: u32) -> u32 {
+                    let h = self.hits.load(Ordering::Relaxed);
+                    self.hits.store(h + 1, Ordering::Release);
+                    helper(x);
+                    h
+                }
+            }
+        "#;
+        let mut f = syn::parse_file(erased).unwrap();
+        crate::krate::ghost_fold(&mut f);
+        let g = syn::parse_file(plain).unwrap();
+        assert_eq!(f.to_token_stream().to_string(), g.to_token_stream().to_string());
+    }
+
+    #[test]
+    fn ghost_fold_keeps_non_shims() {
+        // a body that does more than forward to the traced copy is not folded (the diff will flag it)
+        let src = "fn f(x: u32) -> u32 { let y = 1; f_vopt_traced(x) } fn f_vopt_traced(x: u32) -> u32 { x }";
+        let mut f = syn::parse_file(src).unwrap();
+        crate::krate::ghost_fold(&mut f);
+        assert_eq!(f.items.len(), 2);
+    }
+
+    #[test]
+    fn mir_lines() {
+        let a = "        _3 = Atomic::<u32>::store(copy _1, const 3_u32, move _4) -> [return: bb1, unwind continue]; // scope 0 at src/lib.rs:52:5: 52:54";
+        assert_eq!(mir_atomic_call(a, &["new"]), Some(("Atomic::store".to_string(), "src/lib.rs".to_string(), 52)));
+        let b = "        _8 = core::slice::<impl [u8]>::swap(copy _2, const 0_usize, const 1_usize) -> [return: bb3, unwind continue]; // scope 0 at src/lib.rs:53:22: 53:34";
+        assert_eq!(mir_atomic_call(b, &["new"]), None);
+        let c = "        _1 = Atomic::<u32>::new(const 0_u32) -> [return: bb1, unwind continue]; // scope 0 at src/lib.rs:9:5: 9:20";
+        assert_eq!(mir_atomic_call(c, &["new"]), None);
+        let d = "        _2 = std::sync::atomic::fence(move _3) -> [return: bb1, unwind continue]; // scope 0 at src/x.rs:4:5: 4:30";
+        assert_eq!(mir_atomic_call(d, &["new"]).map(|x| x.0), Some("fence".to_string()));
     }
 
     #[test]

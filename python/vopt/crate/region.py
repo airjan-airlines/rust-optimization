@@ -280,7 +280,7 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
         return {"ok": r["ok"], "detail": "\n".join(x["msg"] for x in r.get("diffs", [])[:8])}
 
     def contracts():
-        args = ["region-lift", "--lifted", st.repo, "--pkg-dir", st.pkg_dir]
+        args = ["region-lift", "--lifted", st.repo, "--pkg-dir", st.pkg_dir, "--pkg", st.pkg]
         for e in d.get("entries", [st.target]):
             args += ["--entry", e]
         if st.allow_requires:
@@ -297,9 +297,11 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
         return dump(Path(st.repo), st, st.plain_target, p, 500 if quick else 5000, on_log, stop)
 
     def std_specs():
-        hits = [p for p in (Path(st.repo) / st.pkg_dir).rglob("vopt_std_specs.rs") if "target" not in p.parts]
-        bad = [str(p) for p in hits if p.read_bytes() != ws.STD_SPECS.read_bytes()]
-        return {"ok": not bad, "detail": f"the reviewed std specs must not change: {bad}" if bad else ""}
+        bad = []
+        for name, ref in ws.TRUSTED.items():
+            hits = [p for p in (Path(st.repo) / st.pkg_dir).rglob(name) if "target" not in p.parts]
+            bad += [str(p) for p in hits if p.read_bytes() != ref.read_bytes()]
+        return {"ok": not bad, "detail": f"the reviewed trusted files must not change: {bad}" if bad else ""}
 
     for name, fn in [("erasure", erasure), ("std-specs", std_specs), ("contracts", contracts), ("verus", verus), ("harness", harness)]:
         if not add(name, fn):
@@ -402,7 +404,7 @@ def format_stages(res: list[dict], phase: str) -> str:
 # ------------------------------------------------------------------ finalize
 
 
-def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bool = False) -> dict:
+def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bool = False, stress_runs: int = 50) -> dict:
     """Plain-Rust patch: the candidate's erased items spliced into the user's files; then the
     crate's own tests on a fresh copy with the patch applied."""
     from .pipeline import _rustfmt_if_clean, keep_original_formatting, restore_comments
@@ -447,7 +449,39 @@ def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bo
         res["crateTests"] = {"ok": code == 0, "summary": "; ".join(sums[-6:]) or (se[-1500:] if code else "no tests"), "code": code}
     except TimeoutError:
         res["crateTests"] = {"ok": False, "summary": "timeout"}
+        return res
+    # concurrency: the proof covers the traced code; repeat the crate's tests to shake out
+    # anything outside it (other threads, unchanged code) on the patched crate
+    if res["crateTests"].get("ok") and stress_runs and uses_atomic_trace(st):
+        res["stress"] = stress(tdir, st, stress_runs, on_log, stop)
     return res
+
+
+def uses_atomic_trace(st: ws.State) -> bool:
+    d = cand_dir(st) / st.pkg_dir
+    return any("Trace::new" in p.read_text(errors="ignore") for p in d.rglob("*.rs") if "target" not in p.parts and p.name != "vopt_atomic.rs")
+
+
+def stress(tdir: Path, st: ws.State, runs: int, on_log=None, stop=None) -> dict:
+    """Run the crate's tests `runs` more times (already built, so each run is quick)."""
+    fails = []
+    t0 = time.time()
+    for i in range(runs):
+        if stop is not None and stop.is_set():
+            break
+        try:
+            code, so, se = run_process(["cargo", "test", "-p", st.pkg, "--release", "-q"], cwd=tdir, env=ws._cargo_env(st.plain_target), on_log=None, stop=stop, timeout_s=1800)
+        except TimeoutError:
+            fails.append({"run": i + 1, "why": "timeout"})
+            break
+        if code != 0:
+            fails.append({"run": i + 1, "why": (so + se)[-1200:]})
+            if len(fails) >= 3:
+                break
+        if on_log and (i + 1) % 10 == 0:
+            on_log(f"stress: {i + 1}/{runs} runs, {len(fails)} failed")
+    done = i + 1 if runs else 0
+    return {"ok": not fails, "runs": done, "failed": len(fails), "failures": fails, "seconds": round(time.time() - t0, 1)}
 
 
 # ------------------------------------------------------------------ crate benchmarks (E5-b)
@@ -582,6 +616,7 @@ def make_run():
                     "refinedTypes": b.get("refinedTypes", []),
                     "blackBoxes": b.get("blackBoxes", []),
                     "proofScope": "conditional" if b.get("conditional") else "all-inputs",
+                    "atomicTrace": uses_atomic_trace(st),
                     "trustedSpecs": _std_specs_used(st),
                 }
             )
@@ -601,11 +636,14 @@ def make_run():
                 res.update({"accepted": False, "reason": f"proved, but not {round((need - 1) * 100)}% faster ({res.get('crateBenches') or res['worst']})"})
                 self.emit("target_finished", **res)
                 return res
-            fin = self.stage("finalize", lambda: finalize(st, self.run_dir, on_log=self.on_log("crate-tests"), stop=self.stop, skip_tests=bool(self.opts.get("skipCrateTests"))), target=st.target)
+            fin = self.stage("finalize", lambda: finalize(st, self.run_dir, on_log=self.on_log("crate-tests"), stop=self.stop, skip_tests=bool(self.opts.get("skipCrateTests")), stress_runs=int(self.opts.get("stressRuns", 50))), target=st.target)
             res["patch"] = fin.get("patch")
             res["final"] = {k: v for k, v in fin.items() if k not in ("patch",)}
             tests = fin.get("crateTests") or {}
-            res["accepted"] = bool(fin.get("ok")) and (tests.get("ran") is False or bool(tests.get("ok")))
+            stress_ok = (fin.get("stress") or {}).get("ok", True)
+            if fin.get("stress"):
+                res["stress"] = {k: v for k, v in fin["stress"].items() if k != "failures"}
+            res["accepted"] = bool(fin.get("ok")) and (tests.get("ran") is False or bool(tests.get("ok"))) and stress_ok
             if not res["accepted"]:
                 res["reason"] = "proved and faster, but the plain-Rust patch failed: " + str(fin.get("detail") or tests.get("summary", ""))[-600:]
             self.emit("target_finished", **{k: v for k, v in res.items() if k != "patch"}, patchLines=len((res.get("patch") or "").splitlines()))

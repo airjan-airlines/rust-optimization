@@ -208,9 +208,31 @@ pub(crate) fn outputs(f: &verus_syn::ItemFn) -> Result<Vec<String>, String> {
                     out.push(vtoks(&pt.pat));
                 }
             }
+            // `Tracked(t): Tracked<&mut Trace>`: the atomic trace is an output too
+            if let Some(name) = tracked_mut_param(pt) {
+                out.push(name);
+            }
         }
     }
     Ok(out)
+}
+
+/// `Tracked(t): Tracked<&mut T>` -> `t`.
+pub(crate) fn tracked_mut_param(pt: &verus_syn::PatType) -> Option<String> {
+    use verus_syn::{GenericArgument, PathArguments, Type};
+    let Type::Path(tp) = &*pt.ty else { return None };
+    let seg = tp.path.segments.last()?;
+    if seg.ident != "Tracked" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(ab) = &seg.arguments else { return None };
+    let mutable = ab.args.iter().any(|a| matches!(a, GenericArgument::Type(Type::Reference(r)) if r.mutability.is_some()));
+    if !mutable {
+        return None;
+    }
+    let toks = vtoks(&pt.pat).replace(' ', "");
+    let inner = toks.strip_prefix("Tracked(")?.strip_suffix(')')?.trim_start_matches("mut").to_string();
+    Some(inner)
 }
 
 /// Does `ts` mention identifier `name` outside `old(...)`?
@@ -257,7 +279,7 @@ pub(crate) fn pins(clause: &str, o: &str, outs: &[String]) -> bool {
     }
     let Some(i) = split else { return false };
     let lhs: String = toks[..i].iter().map(|t| t.to_string()).collect::<Vec<_>>().join("").replace(' ', "");
-    let ok_lhs = [o.to_string(), format!("{o}@"), format!("*{o}"), format!("(*{o})@"), format!("final({o})"), format!("final({o})@")];
+    let ok_lhs = [o.to_string(), format!("{o}@"), format!("*{o}"), format!("(*{o})@"), format!("final({o})"), format!("final({o})@"), format!("final({o}).vopt_events()")];
     if !ok_lhs.contains(&lhs) {
         return false;
     }

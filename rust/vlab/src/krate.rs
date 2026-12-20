@@ -36,7 +36,175 @@ pub fn expand(dir: &Path, pkg: &str, timeout: Duration) -> Result<syn::File, Str
     if o.status != Some(0) {
         return Err(format!("expansion failed:\n{}", tail(&o.stderr, 6000)));
     }
-    syn::parse_file(&o.stdout).map_err(|e| format!("could not parse rustc's expansion: {e}"))
+    let mut f = syn::parse_file(&o.stdout).map_err(|e| format!("could not parse rustc's expansion: {e}"))?;
+    ghost_fold(&mut f);
+    Ok(f)
+}
+
+// ------------------------------------------------------------------ ghost folding
+
+/// Atomic wrapper methods (`x.vopt_load(o, Tracked(t))` in proof copies) and the plain call
+/// they stand for (`x.load(o)`).
+pub(crate) const ATOMIC_WRAPPERS: &[&str] = &[
+    "load", "store", "swap", "compare_exchange", "compare_exchange_weak", "fetch_add", "fetch_sub", "fetch_and", "fetch_nand", "fetch_or",
+    "fetch_xor", "fetch_max", "fetch_min",
+];
+pub(crate) const TRACED_SUFFIX: &str = "_vopt_traced";
+
+/// Undo what the proof copies add for the atomic-trace model, so the erased code compares
+/// equal to (and is spliced back as) the plain original:
+/// * ghost parameters (`Tracked<..>` / `Ghost<..>`) and the placeholders erasure leaves for
+///   ghost arguments (`Tracked::assume_new_fallback(..)`) are dropped; they carry no runtime data;
+/// * `x.vopt_load(o)` -> `x.load(o)` (the trusted wrappers just call the plain operation);
+/// * a shim `fn f(args) { f_vopt_traced(args) }` takes the body of `f_vopt_traced` (inlining),
+///   and remaining calls of `f_vopt_traced` become calls of `f`.
+pub(crate) fn ghost_fold(f: &mut syn::File) {
+    StripGhost.visit_file_mut(f);
+    fold_shims(&mut f.items);
+    RenameTraced.visit_file_mut(f);
+}
+
+fn is_ghost_type(t: &syn::Type) -> bool {
+    matches!(t, syn::Type::Path(tp) if tp.path.segments.last().map(|s| s.ident == "Tracked" || s.ident == "Ghost").unwrap_or(false))
+}
+
+fn is_ghost_placeholder(e: &syn::Expr) -> bool {
+    if let syn::Expr::Call(c) = e {
+        if let syn::Expr::Path(p) = &*c.func {
+            let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            let n = segs.len();
+            return n >= 2 && (segs[n - 2] == "Tracked" || segs[n - 2] == "Ghost") && segs[n - 1].starts_with("assume_new");
+        }
+    }
+    false
+}
+
+struct StripGhost;
+impl VisitMut for StripGhost {
+    fn visit_signature_mut(&mut self, sig: &mut syn::Signature) {
+        let kept: syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]> =
+            sig.inputs.iter().filter(|a| !matches!(a, syn::FnArg::Typed(pt) if is_ghost_type(&pt.ty))).cloned().collect();
+        sig.inputs = kept;
+        syn::visit_mut::visit_signature_mut(self, sig);
+    }
+    fn visit_expr_call_mut(&mut self, c: &mut syn::ExprCall) {
+        c.args = c.args.iter().filter(|a| !is_ghost_placeholder(a)).cloned().collect();
+        syn::visit_mut::visit_expr_call_mut(self, c);
+    }
+    fn visit_expr_method_call_mut(&mut self, m: &mut syn::ExprMethodCall) {
+        m.args = m.args.iter().filter(|a| !is_ghost_placeholder(a)).cloned().collect();
+        let name = m.method.to_string();
+        if let Some(op) = name.strip_prefix("vopt_") {
+            if ATOMIC_WRAPPERS.contains(&op) {
+                m.method = syn::Ident::new(op, m.method.span());
+            }
+        }
+        syn::visit_mut::visit_expr_method_call_mut(self, m);
+    }
+}
+
+struct RenameTraced;
+impl VisitMut for RenameTraced {
+    fn visit_ident_mut(&mut self, i: &mut syn::Ident) {
+        let s = i.to_string();
+        if let Some(base) = s.strip_suffix(TRACED_SUFFIX) {
+            if !base.is_empty() {
+                *i = syn::Ident::new(base, i.span());
+            }
+        }
+    }
+}
+
+/// The parameter names of a signature, in order (`self` included).
+fn param_names(sig: &syn::Signature) -> Option<Vec<String>> {
+    sig.inputs
+        .iter()
+        .map(|a| match a {
+            syn::FnArg::Receiver(_) => Some("self".to_string()),
+            syn::FnArg::Typed(pt) => match &*pt.pat {
+                syn::Pat::Ident(pi) => Some(pi.ident.to_string()),
+                _ => None,
+            },
+        })
+        .collect()
+}
+
+/// Is `block` exactly `{ <target>(params..) }` (as `f(..)`, `Self::f(..)` or `self.f(..)`)?
+fn is_shim_body(block: &syn::Block, target: &str, params: &[String]) -> bool {
+    let stmts: Vec<&syn::Stmt> = block.stmts.iter().filter(|s| !matches!(s, syn::Stmt::Expr(syn::Expr::Block(eb), _) if eb.block.stmts.is_empty())).collect();
+    let [syn::Stmt::Expr(e, None)] = stmts.as_slice() else { return false };
+    let arg_names = |args: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>| -> Vec<String> { args.iter().map(|a| a.to_token_stream().to_string()).collect() };
+    match e {
+        syn::Expr::Call(c) => {
+            let syn::Expr::Path(p) = &*c.func else { return false };
+            p.path.segments.last().map(|s| s.ident == target).unwrap_or(false) && arg_names(&c.args) == params
+        }
+        syn::Expr::MethodCall(m) => {
+            let mut got = vec![m.receiver.to_token_stream().to_string()];
+            got.extend(arg_names(&m.args));
+            m.method == target && got == params
+        }
+        _ => false,
+    }
+}
+
+fn fold_shims(items: &mut Vec<syn::Item>) {
+    // free fns in this module
+    let traced: BTreeMap<String, syn::ItemFn> = items
+        .iter()
+        .filter_map(|it| match it {
+            syn::Item::Fn(f) if f.sig.ident.to_string().ends_with(TRACED_SUFFIX) => Some((f.sig.ident.to_string(), f.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut folded: Vec<String> = vec![];
+    for it in items.iter_mut() {
+        if let syn::Item::Fn(f) = it {
+            let t = format!("{}{TRACED_SUFFIX}", f.sig.ident);
+            if let (Some(tf), Some(ps)) = (traced.get(&t), param_names(&f.sig)) {
+                if param_names(&tf.sig).as_ref() == Some(&ps) && is_shim_body(&f.block, &t, &ps) {
+                    f.block = tf.block.clone();
+                    folded.push(t);
+                }
+            }
+        }
+    }
+    items.retain(|it| !matches!(it, syn::Item::Fn(f) if folded.contains(&f.sig.ident.to_string())));
+    for it in items.iter_mut() {
+        match it {
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &mut m.content {
+                    fold_shims(inner);
+                }
+            }
+            syn::Item::Impl(im) => fold_impl(im),
+            _ => {}
+        }
+    }
+}
+
+fn fold_impl(im: &mut syn::ItemImpl) {
+    let traced: BTreeMap<String, syn::ImplItemFn> = im
+        .items
+        .iter()
+        .filter_map(|ii| match ii {
+            syn::ImplItem::Fn(f) if f.sig.ident.to_string().ends_with(TRACED_SUFFIX) => Some((f.sig.ident.to_string(), f.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut folded: Vec<String> = vec![];
+    for ii in im.items.iter_mut() {
+        if let syn::ImplItem::Fn(f) = ii {
+            let t = format!("{}{TRACED_SUFFIX}", f.sig.ident);
+            if let (Some(tf), Some(ps)) = (traced.get(&t), param_names(&f.sig)) {
+                if param_names(&tf.sig).as_ref() == Some(&ps) && is_shim_body(&f.block, &t, &ps) {
+                    f.block = tf.block.clone();
+                    folded.push(t);
+                }
+            }
+        }
+    }
+    im.items.retain(|ii| !matches!(ii, syn::ImplItem::Fn(f) if folded.contains(&f.sig.ident.to_string())));
 }
 
 pub(crate) struct Normalize;

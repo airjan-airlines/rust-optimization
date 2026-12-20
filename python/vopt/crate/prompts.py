@@ -355,6 +355,44 @@ proving the ORIGINAL code and the CANDIDATE code against the SAME contracts:
    (contract proved on the original code), rerun the lift check (your candidate edits are kept),
    copy the same contract into the CANDIDATE, and continue.
 
+## Code with atomics (concurrency): the same-atomic-trace model
+Atomics are supported, but a plain atomic call tells Verus nothing about the value. Inside
+`verus!`, route every atomic operation on the path you change through the trusted wrappers in
+`crate::vopt_atomic` (read {atomic_file}); a direct `x.load(o)` / `x.store(..)` / `fetch_*` /
+`compare_exchange*` inside verus! is rejected, and fences are not supported:
+    use crate::vopt_atomic::*;           // traits VoptAtomic / VoptAtomicInt, Trace, ev, AOp, resp, atom_id, ord_id
+    let h = self.hits.vopt_load(Ordering::Relaxed, Tracked(t));
+    self.total.vopt_fetch_add(d, Ordering::Relaxed, Tracked(t));
+    self.hits.vopt_store(h.wrapping_add(1), Ordering::Release, Tracked(t));
+Each wrapper appends one event `ev(atom_id(&x), AOp::Store, ord_id(o), ord_id(o), value as int, 0)`
+to the ghost trace `t` and returns `resp::<T>(history so far)` (an unknown value). These erase
+to the plain calls, so the original's code is unchanged.
+A function that does atomic operations is split, in BOTH copies, into a shim and a traced copy
+(next to each other, same impl block, same parameter names):
+    pub fn record(&self, x: u32) -> (r: u32)
+        ensures r == resp::<u32>(Seq::<AEvent>::empty()) /* or the spec of its result */,
+    {{
+        let tracked mut tr = Trace::new();
+        self.record_vopt_traced(x, Tracked(&mut tr))
+    }}
+    fn record_vopt_traced(&self, x: u32, Tracked(t): Tracked<&mut Trace>) -> (r: u32)
+        ensures
+            final(t).vopt_events() == spec_record_events(self, x, old(t).vopt_events()),
+            r == resp::<u32>(old(t).vopt_events()),
+    {{ ... the original body, with wrapper calls ... }}
+`spec_record_events` (a spec fn you write in the ORIGINAL) lists the events the original appends:
+    open spec fn spec_record_events(c: &Counter, x: u32, h0: Seq<AEvent>) -> Seq<AEvent> {{
+        let h1 = h0.push(ev(atom_id(&c.hits), AOp::Load, ord_id(Ordering::Relaxed), ord_id(Ordering::Relaxed), 0, 0));
+        ... /* later values use resp::<u32>(h0), resp::<u32>(h1), ... */
+    }}
+The shim's whole body must be exactly those two statements; `Trace::new()` is allowed nowhere else.
+Helpers called from a traced fn take `Tracked(t): Tracked<&mut Trace>` and pass it on. The
+traced copy's contract is frozen like an observable fn's: the candidate must perform the SAME
+atomic operations, in the SAME order, with the same arguments and orderings, and compute the
+same results from the same responses. Everything between atomic operations may change freely.
+Black boxes cannot be combined with traces. After the patch, the crate's tests run many times
+(stress) as a safety net.
+
 ## Rules (the check enforces them)
 - ORIGINAL: only specs, proofs and `verus!` wrappers may be added; its erased code must be identical.
 - Contracts of observable functions and every spec fn they use: identical in both copies.
@@ -410,6 +448,7 @@ def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = ""
         requires_rule=ALLOW_REQUIRES if st.allow_requires else NO_REQUIRES,
         std_specs=", ".join(std_spec_names()) or "(none)",
         std_specs_file=st.path(st.pkg_dir) / "src" / "vopt_std_specs.rs",
+        atomic_file=st.path(st.pkg_dir) / "src" / "vopt_atomic.rs",
         guide=GUIDE,
         index=VSTD_INDEX,
         facts=VERUS_FACTS,

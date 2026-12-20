@@ -15,8 +15,8 @@ Write anything else under **Your notes**. Then tell me "read the decisions file"
 | B2-a: mark unprovable functions "tested-only" | **Not built.** A function that can't be proved is skipped (reported UNSUITABLE), not kept as tested-only. |
 | B2-e: human-reviewed std spec file | **Built** (`python/vopt/crate/std_specs.rs`, one spec so far: `i64::rem_euclid`). Each result lists the reviewed specs its proof relied on. |
 | B2-d: upstream NonZero division fix | **Drafted** (`docs/upstream/vstd-nonzero-div-rem.md`); you're submitting it. Re-tested: still needed, `x / nonzero` is still rejected. |
-| B3-a: freeze atomics, prove the pure parts | **Partly.** The survey avoids functions whose outputs depend on atomics. Pulling the pure arithmetic out from between atomic operations is not built. |
-| B3-d: Loom / stress tests | **Not built.** |
+| B3-a: freeze atomics, prove the pure parts | **Built, as the "same atomic trace" model (2026-12-20, region mode).** Atomic operations go through trusted wrappers that log them to a ghost trace; a changed function must perform the same atomic operations in the same order with the same arguments, and everything between them is proved. Covers the pure-parts case. Fences and atomics inside black boxes are rejected. |
+| B3-d: Loom / stress tests | **Stress tests built** (the crate's tests rerun 50 times on the patched crate when the change touches atomic code; `--stress-runs`). Loom skipped: no atomic operation can change under the trace model. |
 | B4-c: mini-swe-agent | **Built**, for the survey and the lift. |
 | rust-analyzer as a navigation tool | **Not built**; the agent uses ripgrep, sed and cargo. |
 | ripgrep | **Built.** |

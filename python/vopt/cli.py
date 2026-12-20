@@ -298,6 +298,7 @@ def cmd_region(a: argparse.Namespace) -> int:
         "skipCrateBenches": a.skip_crate_benches,
         "surveyHint": a.survey_hint or "",
         "allowRequires": a.allow_requires,
+        "stressRuns": a.stress_runs,
     }
     run_id = new_run_id(f"region-{repo.name}-{a.pkg}")
     (RUNS / "crate").mkdir(parents=True, exist_ok=True)
@@ -336,6 +337,9 @@ def region_short(e: dict) -> str:
             bits.append("trusts reviewed std specs: " + ", ".join(e["trustedSpecs"]))
         if e.get("blackBoxes"):
             bits.append("black boxes: " + ", ".join(e["blackBoxes"]))
+        if e.get("atomicTrace"):
+            st_ = e.get("stress") or {}
+            bits.append("same atomic trace" + (f"; stress {st_.get('runs', 0) - st_.get('failed', 0)}/{st_.get('runs', 0)} passed" if st_ else ""))
         scope = f" ({'; '.join(bits)})" if bits else ""
         if e.get("accepted"):
             return f"══ {e.get('target')}: x{e.get('speedup')} ({e.get('measure')}) proved{scope}; changed {len(e.get('changed') or [])} fns, proved at {', '.join(e.get('exposed') or [])}"
@@ -413,6 +417,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--skip-crate-tests", action="store_true")
     rg.add_argument("--skip-crate-benches", action="store_true")
     rg.add_argument("--allow-requires", action="store_true")
+    rg.add_argument("--stress-runs", type=int, default=50, help="extra crate-test runs when the change touches atomic code")
     rg.add_argument("--model", default=DEFAULT_MODEL)
     rg.add_argument("--effort", default="high")
     rg.add_argument("--quiet", action="store_true")

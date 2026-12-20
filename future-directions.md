@@ -5,7 +5,9 @@ Status of what is already built: `verus-codebase-decisions.md` and `verus-expans
 
 ---
 
-## 1. Concurrency: "same atomic trace" (replaces B3-a's "extract the pure parts")
+## 1. Concurrency: "same atomic trace" (replaces B3-a's "extract the pure parts") — BUILT 2026-12-20
+
+Built in region mode: trusted wrappers in `python/vopt/crate/atomic_trace.rs` (installed as `vopt_atomic.rs`), the shim + `_vopt_traced` pattern, ghost folding in the erasure check, a MIR-based ban on direct atomic calls in `verus!` code, and `Trace::new` allowed only in shims. Tested on a fixture: swapped atomic operations and an extra direct store are rejected, a correct rewrite is proved and spliced back as plain Rust. Not yet: fences, `AtomicPtr`, `fetch_update`. Design notes below are kept for reference.
 
 **Idea.** In both copies, every atomic operation goes through a small trusted wrapper:
 - a load returns "the next value from the environment" (Verus knows nothing else about it);
@@ -24,7 +26,7 @@ The contract of a changed function says: given the same loaded values, the candi
 
 **Unlocks.** Audio threads in rust-dos, concurrent parts of qdrant.
 
-## 2. Stress tests after the patch (replaces B3-d's Loom)
+## 2. Stress tests after the patch (replaces B3-d's Loom) — BUILT 2026-12-20
 
 - **Loom:** skip it. It checks interleavings of changed atomic code, and with direction 1 no atomic operation can change. It also needs `cfg(loom)` support in the crate, which none of the targets have.
 - **Stress run:** cheap (~30 lines). Run the crate's own multithreaded tests N times (say 50) on the patched code. It catches anything outside the proof.

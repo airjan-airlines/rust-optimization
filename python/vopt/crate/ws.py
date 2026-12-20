@@ -270,14 +270,21 @@ def std_spec_names() -> list[str]:
     return [f"{t}::{m}" for t, m in _re.findall(r"assume_specification\[<(\w+)>::(\w+)\]", STD_SPECS.read_text())]
 
 
+ATOMIC_TRACE = Path(__file__).with_name("atomic_trace.rs")
+TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE}
+
+
 def install_std_specs(lib_rs: Path) -> None:
-    """Copy the reviewed std specs into the crate as `mod vopt_std_specs` (before the erasure
-    snapshot, so it is part of the baseline)."""
+    """Copy the reviewed std specs and atomic wrappers into the crate as `mod vopt_std_specs` /
+    `mod vopt_atomic` (before the erasure snapshot, so they are part of the baseline)."""
     shutil.copy2(STD_SPECS, lib_rs.parent / "vopt_std_specs.rs")
+    shutil.copy2(ATOMIC_TRACE, lib_rs.parent / "vopt_atomic.rs")
     s = lib_rs.read_text()
     if "mod vopt_std_specs;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
-        lib_rs.write_text(s)
+    if "mod vopt_atomic;" not in s:
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_atomic; // vopt: traced atomic wrappers (trusted)\n", 1)
+    lib_rs.write_text(s)
 
 
 def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False) -> State:
