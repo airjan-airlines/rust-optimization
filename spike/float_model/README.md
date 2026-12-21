@@ -35,7 +35,7 @@ the reassociation bounds.
 
 | benchmark | rewrite proved | claim | verified | admits | time |
 |---|---|---|---|---|---|
-| b1_sum3 (textbook) | `(a+b)+c` | within `3u·Σ|x|` of the exact sum | 9 | 1 (a constant fact) | 0.7s |
+| b1_sum3 (textbook) | `(a+b)+c` | within `3u·Σ|x|` of the exact sum | 14 | 0 | 0.8s |
 | b2_half | `x/2.0 → x*0.5` | **same value** | 20 | 0 | 0.6s |
 | b3_double | `x+x → x*2.0` | **same value** | 17 | 0 | 0.6s |
 | b4_cse | `x*y + x*y → p=x*y; p+p` | **same value** | 21 | 0 | 0.6s |
