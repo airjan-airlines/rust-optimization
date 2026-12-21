@@ -1,5 +1,5 @@
 use vstd::prelude::*;
-#[path = "fmodel_r.rs"]
+#[path = "ieee64.rs"]
 mod fmodel;
 use fmodel::*;
 verus! {
@@ -9,7 +9,7 @@ pub fn double_add(x: f64) -> (r: f64)
     ensures fin(r), fval(r) == spec_double(x),
 {
     let r = x + x;
-    proof { axiom_add(x, x, r); }
+    proof { lemma_add(x, x, r); }
     r
 }
 pub fn double_mul(x: f64) -> (r: f64)
@@ -18,7 +18,7 @@ pub fn double_mul(x: f64) -> (r: f64)
 {
     proof { lit_two(); }
     let r = x * 2.0;
-    proof { axiom_mul(x, 2.0f64, r); }
+    proof { lemma_mul(x, 2.0f64, r); }
     r
 }
 } // verus!

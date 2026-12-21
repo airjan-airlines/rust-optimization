@@ -1,5 +1,5 @@
 use vstd::prelude::*;
-#[path = "fmodel_r.rs"]
+#[path = "ieee64.rs"]
 mod fmodel;
 use fmodel::*;
 verus! {
@@ -93,8 +93,8 @@ pub fn sum_seq(v: &[f64]) -> (r: f64)
         }
         let n = acc + x;
         proof {
-            axiom_add(acc, x, n);
-            axiom_rnd_err_sum(acc, x);
+            lemma_add(acc, x, n);
+            lemma_rnd_err_add(acc, x);
             step(fval(acc), fval(x), fval(n), sum(v@, i as int), sab(v@, i as int), i as int, U());
             assert(sum(v@, i + 1) == sum(v@, i as int) + fval(v@[i as int]));
             assert(sab(v@, i + 1) == sab(v@, i as int) + rabs(fval(v@[i as int])));
@@ -180,7 +180,7 @@ pub fn sum_two(v: &[f64]) -> (r: f64)
             }
             let t = a0 + x;
             proof {
-                axiom_add(a0, x, t); axiom_rnd_err_sum(a0, x);
+                lemma_add(a0, x, t); lemma_rnd_err_add(a0, x);
                 step(fval(a0), fval(x), fval(t), sum_p(v@, i as int, 0), sab_p(v@, i as int, 0), ((i + 1) / 2) as int, U());
                 assert((i + 2) / 2 == (i + 1) / 2 + 1);
                 assert((i + 1) / 2 == i / 2);
@@ -198,7 +198,7 @@ pub fn sum_two(v: &[f64]) -> (r: f64)
             }
             let t = a1 + x;
             proof {
-                axiom_add(a1, x, t); axiom_rnd_err_sum(a1, x);
+                lemma_add(a1, x, t); lemma_rnd_err_add(a1, x);
                 step(fval(a1), fval(x), fval(t), sum_p(v@, i as int, 1), sab_p(v@, i as int, 1), (i / 2) as int, U());
                 assert((i + 1) / 2 == i / 2 + 1);
                 assert((i + 2) / 2 == (i + 1) / 2);
@@ -226,14 +226,14 @@ pub fn sum_two(v: &[f64]) -> (r: f64)
     }
     let r = a0 + a1;
     proof {
-        axiom_add(a0, a1, r); axiom_rnd_err_sum(a0, a1);
+        lemma_add(a0, a1, r); lemma_rnd_err_add(a0, a1);
         if n >= 2 {
             combine(fval(a0), fval(a1), fval(r), sum_p(v@, n as int, 0), sum_p(v@, n as int, 1), sab_p(v@, n as int, 0), sab_p(v@, n as int, 1), ((n + 1) / 2) as int, (n / 2) as int, n as int, U());
         } else {
             // n <= 1: a1 is exactly 0, so the final add is exact (representable)
             assert(sum_p(v@, n as int, 1) == (0 as real)) by { if n == 1 { lemma_p_unfold(v@, 0, 1); } }
             assert(fval(a1) == (0 as real)) by (nonlinear_arith) requires rabs(fval(a1) - sum_p(v@, n as int, 1)) <= (2 as real) * ((n / 2) as real) * U() * sab_p(v@, n as int, 1), n / 2 == 0, sum_p(v@, n as int, 1) == (0 as real);
-            axiom_rnd_repr(a0);
+            lemma_rnd_repr(a0);
             assert(fval(a0) + fval(a1) == fval(a0));
             assert(((n + 1) / 2) as real * U() * sab_p(v@, n as int, 0) <= (n as real) * U() * (sab_p(v@, n as int, 0) + sab_p(v@, n as int, 1))) by (nonlinear_arith)
                 requires (n + 1) / 2 <= n || sab_p(v@, n as int, 0) == (0 as real), (0 as real) < U(), (0 as real) <= sab_p(v@, n as int, 0), (0 as real) <= sab_p(v@, n as int, 1), n >= 0, (n + 1) / 2 >= 0

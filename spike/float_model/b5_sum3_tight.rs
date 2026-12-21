@@ -1,5 +1,5 @@
 use vstd::prelude::*;
-#[path = "fmodel_r.rs"]
+#[path = "ieee64.rs"]
 mod fmodel;
 use fmodel::*;
 verus! {
@@ -37,7 +37,7 @@ proof fn range2(x: f64, y: f64, s: f64)
     ensures rabs(fval(s)) <= MAXF() / (2 as real),
 {
     lemma_consts();
-    axiom_rnd_err_sum(x, y);
+    lemma_rnd_err_add(x, y);
     let (m, u, xs, v) = (MAXF(), U(), fval(x) + fval(y), fval(s));
     assert(rabs(v) <= m / (2 as real)) by (nonlinear_arith)
         requires rabs(v - xs) <= u * rabs(xs), rabs(xs) <= rabs(fval(x)) + rabs(fval(y)), rabs(fval(x)) <= m / (8 as real), rabs(fval(y)) <= m / (8 as real),
@@ -50,12 +50,12 @@ pub fn sum3_left(a: f64, b: f64, c: f64) -> (r: f64)
 {
     proof { lemma_consts(); }
     let s = a + b;
-    proof { axiom_add(a, b, s); range2(a, b, s); }
+    proof { lemma_add(a, b, s); range2(a, b, s); }
     let r = s + c;
     proof {
         assert(rabs(fval(s) + fval(c)) <= MAXF()) by (nonlinear_arith) requires rabs(fval(s)) <= MAXF() / (2 as real), rabs(fval(c)) <= MAXF() / (8 as real), MAXF() > (0 as real);
-        axiom_add(s, c, r);
-        axiom_rnd_err_sum(a, b); axiom_rnd_err_sum(s, c);
+        lemma_add(s, c, r);
+        lemma_rnd_err_add(a, b); lemma_rnd_err_add(s, c);
         reveal(UT);
         chain2(fval(a), fval(b), fval(c), fval(s), fval(r), UT(), U());
     }
@@ -68,12 +68,12 @@ pub fn sum3_right(a: f64, b: f64, c: f64) -> (r: f64)
 {
     proof { lemma_consts(); }
     let s = b + c;
-    proof { axiom_add(b, c, s); range2(b, c, s); }
+    proof { lemma_add(b, c, s); range2(b, c, s); }
     let r = a + s;
     proof {
         assert(rabs(fval(a) + fval(s)) <= MAXF()) by (nonlinear_arith) requires rabs(fval(s)) <= MAXF() / (2 as real), rabs(fval(a)) <= MAXF() / (8 as real), MAXF() > (0 as real);
-        axiom_add(a, s, r);
-        axiom_rnd_err_sum(b, c); axiom_rnd_err_sum(a, s);
+        lemma_add(a, s, r);
+        lemma_rnd_err_add(b, c); lemma_rnd_err_add(a, s);
         reveal(UT);
         // a + (b+c): same shape with the chain reordered (s + a)
         assert(fval(a) + fval(s) == fval(s) + fval(a));
