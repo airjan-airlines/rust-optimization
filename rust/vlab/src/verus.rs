@@ -262,9 +262,57 @@ fn mentions(ts: TokenStream, name: &str) -> bool {
 
 /// `clause` has the form `LHS == RHS` where LHS is the output `o` (optionally viewed with `@`,
 /// dereferenced, or wrapped in `final(..)`) and RHS does not mention any output.
+/// Error-bound float contracts (`rabs(fval(o) - E) <= B`) count as pins only when the user opted in
+/// (`--float-tolerance`): they allow the candidate to return a different float within the bound.
+pub(crate) static FLOAT_TOLERANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn split_top_comma(ts: TokenStream) -> Option<(String, TokenStream)> {
+    let toks: Vec<TokenTree> = ts.into_iter().collect();
+    let i = toks.iter().position(|t| matches!(t, TokenTree::Punct(p) if p.as_char() == ','))?;
+    let lhs = toks[..i].iter().map(|t| t.to_string()).collect::<Vec<_>>().join("").replace(' ', "");
+    Some((lhs, toks[i + 1..].iter().cloned().collect()))
+}
+
+/// `same(o, E)`: o is the IEEE result E (bit-identical, or both NaN; Rust does not fix NaN bits).
+fn pins_same(toks: &[TokenTree], o: &str, outs: &[String]) -> bool {
+    let [TokenTree::Ident(f), TokenTree::Group(g)] = toks else { return false };
+    if f != "same" || g.delimiter() != proc_macro2::Delimiter::Parenthesis {
+        return false;
+    }
+    let Some((lhs, rhs)) = split_top_comma(g.stream()) else { return false };
+    (lhs == o || lhs == format!("*{o}")) && !outs.iter().any(|x| mentions(rhs.clone(), x))
+}
+
+/// `rabs(fval(o) - E) <= B` with E, B free of outputs.
+pub(crate) fn float_bound(clause: &str, o: &str, outs: &[String]) -> bool {
+    let Ok(ts) = clause.parse::<TokenStream>() else { return false };
+    let toks: Vec<TokenTree> = ts.into_iter().collect();
+    let (Some(TokenTree::Ident(f)), Some(TokenTree::Group(g)), Some(TokenTree::Punct(lt)), Some(TokenTree::Punct(eq))) = (toks.first(), toks.get(1), toks.get(2), toks.get(3)) else {
+        return false;
+    };
+    if f != "rabs" || lt.as_char() != '<' || eq.as_char() != '=' {
+        return false;
+    }
+    let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+    let (Some(TokenTree::Ident(fv)), Some(TokenTree::Group(arg)), Some(TokenTree::Punct(minus))) = (inner.first(), inner.get(1), inner.get(2)) else {
+        return false;
+    };
+    let a = arg.stream().to_string().replace(' ', "");
+    let e: TokenStream = inner[3..].iter().cloned().collect();
+    let b: TokenStream = toks[4..].iter().cloned().collect();
+    fv == "fval" && (a == o || a == format!("*{o}")) && minus.as_char() == '-' && !inner[3..].is_empty() && !toks[4..].is_empty()
+        && !outs.iter().any(|x| mentions(e.clone(), x) || mentions(b.clone(), x))
+}
+
 pub(crate) fn pins(clause: &str, o: &str, outs: &[String]) -> bool {
     let Ok(ts) = clause.parse::<TokenStream>() else { return false };
     let toks: Vec<TokenTree> = ts.into_iter().collect();
+    if pins_same(&toks, o, outs) {
+        return true;
+    }
+    if FLOAT_TOLERANCE.load(std::sync::atomic::Ordering::Relaxed) && float_bound(clause, o, outs) {
+        return true;
+    }
     // first top-level `==` that is not part of `==>` / `===` / `<==>`
     let mut split = None;
     for i in 0..toks.len().saturating_sub(1) {

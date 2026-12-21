@@ -91,6 +91,20 @@ impl VisitMut for StripGhost {
         c.args = c.args.iter().filter(|a| !is_ghost_placeholder(a)).cloned().collect();
         syn::visit_mut::visit_expr_call_mut(self, c);
     }
+    fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+        // `vopt_fneg(x)` (any path) -> `-x`: Verus cannot verify unary minus on floats
+        if let syn::Expr::Call(c) = e {
+            if let syn::Expr::Path(p) = &*c.func {
+                if p.path.segments.last().map(|s| s.ident == "vopt_fneg").unwrap_or(false) && c.args.len() == 1 {
+                    let arg = c.args[0].clone();
+                    let simple = matches!(arg, syn::Expr::Path(_) | syn::Expr::Lit(_) | syn::Expr::Call(_) | syn::Expr::MethodCall(_) | syn::Expr::Field(_) | syn::Expr::Index(_) | syn::Expr::Paren(_));
+                    let arg = if simple { arg } else { syn::Expr::Paren(syn::ExprParen { attrs: vec![], paren_token: Default::default(), expr: Box::new(arg) }) };
+                    *e = syn::Expr::Unary(syn::ExprUnary { attrs: vec![], op: syn::UnOp::Neg(Default::default()), expr: Box::new(arg) });
+                }
+            }
+        }
+        syn::visit_mut::visit_expr_mut(self, e);
+    }
     fn visit_expr_method_call_mut(&mut self, m: &mut syn::ExprMethodCall) {
         m.args = m.args.iter().filter(|a| !is_ghost_placeholder(a)).cloned().collect();
         let name = m.method.to_string();

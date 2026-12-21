@@ -1,74 +1,92 @@
-# Float model spike: proving float rewrites in Verus
+# IEEE 754 floats for Verus
 
-Goal: let the agent rewrite `f64` code and have Verus prove the new code is as good as the old one.
-Verus only treats floats as opaque, so we add our own model of IEEE arithmetic. The question is which
-model proves the most useful rewrites while trusting the least.
+The agent rewrites `f64` code, and Verus proves the new code is correct. Verus alone treats float
+operations as unknown functions, so we supply a model of IEEE 754 binary64:
+`python/vopt/crate/ieee64.rs` (symlinked here as `ieee64.rs`).
 
-We did not change IEEE itself. The hardware follows IEEE, so a different rule would be unsound.
-What we "tuned" is the rule set we trust about IEEE.
+We did not change IEEE itself. The hardware follows IEEE, so any other rule would be unsound.
+The model *is* the standard, written as Verus specs.
 
-## The model
+## How it is built
 
-- `fval(x)` is the exact real value of a float. It is **defined** from the float's bits
-  (sign, exponent, mantissa), so it is not trusted. `validate.py` checks it equals the true value.
-- The trusted part is a small set of rounding axioms. Two variants:
+All of this is on our side. Verus itself is unchanged.
 
-| variant | file | what it says about `x op y` |
+| Section | What | Trusted? |
 |---|---|---|
-| Textbook (M0) | `fmodel.rs` | result is within `u·|exact| (+ tiny subnormal term)` of the exact answer |
-| Rounding function (new) | `fmodel_r.rs` | result **equals** `rnd(exact)`, where `rnd` is one fixed rounding function; plus facts about `rnd` |
+| 1. Encoding | `fval(x)`, the exact real value of a float, read off its bits; NaN, ∞, sign | no (definitions) |
+| 2. Rounding | round-to-nearest-ties-to-even, stated as "the closest float, ties to even mantissa" | no (definitions) |
+| 3. Semantics | the result of every operation, including NaN, ±∞, ±0, overflow (IEEE 754-2019 §4–7) | no (definitions) |
+| 4a. Rust = IEEE | 24 rules: Rust's `+ − × ÷`, `sqrt`, `mul_add`, `abs`, negation, `== != < <= > >=` and int↔f64 casts behave as section 3 says | **yes** |
+| 4b. Number facts | 14 facts about the set of f64 values (nearest float exists and is unique, spacing, grid, TwoSum, Sterbenz, …) | **yes** |
+| 5. Derived | error bounds, monotonicity, symmetry, exactness rules, exact spec functions, rewrite rules | no (113 items proved, 0 admits) |
 
-Facts about `rnd` in the rounding-function variant:
+Rust's one source of non-determinism (RFC 3514) is the bit pattern of a NaN result. The model
+says only "it is a NaN", and `same(a, b)` treats any two NaNs as equal.
 
-- **Error bounds.** Both `u` and the tighter `u/(1+u)` (Jeannerod–Rump). A sum of two floats has no subnormal term.
-- **Exactness.** A representable value rounds to itself, doubling is exact, and Sterbenz subtraction is exact.
-- **Shape.** `rnd` is monotone and symmetric (`rnd(-r) = -rnd(r)`).
-- **Equality.** Two finite floats with the same nonzero value are the same float.
+## Two kinds of contract
 
-The main finding is that **"rounding is a function" is the right change.** The textbook model can only say
-two programs are *close*. Saying "the result is `rnd(exact)`" means two programs that compute the same
-exact real get the **same float**, so the proof shows they are bit-identical. That covers
-common-subexpression elimination, `x/2.0 → x*0.5` and `x+x → x*2.0`. The tight constant `u/(1+u)` tightens
-the reassociation bounds.
+1. **Bit-exact (default).** The contract `ensures same(r, fdiv(fadd(a, b), 2.0f64))` says the
+   result is exactly the IEEE result of `(a + b) / 2.0`, for every input, NaN and ∞ included.
+   With `broadcast use group_ieee64;` the original code proves this with **no proof text at all**.
+   A candidate proves it with rewrite lemmas, e.g. `lemma_mul_half` (`x * 0.5 == x / 2.0`).
+2. **Error bound (opt-in: `vopt region --float-tolerance`).** The contract
+   `ensures rabs(fval(r) - exact) <= B` lets the candidate return a different float within B.
+   This allows reassociation, multiple accumulators and FMA. The original must be proved within
+   B too. Each accepted bound is listed in the result for a human to review, and the output
+   comparison tolerates differences only for outputs that have such a bound.
 
-## Results (`./run.sh`)
+## Results
 
-| benchmark | rewrite proved | claim | verified | admits | time |
-|---|---|---|---|---|---|
-| b1_sum3 (textbook) | `(a+b)+c` | within `3u·Σ|x|` of the exact sum | 14 | 0 | 0.8s |
-| b2_half | `x/2.0 → x*0.5` | **same value** | 20 | 0 | 0.6s |
-| b3_double | `x+x → x*2.0` | **same value** | 17 | 0 | 0.6s |
-| b4_cse | `x*y + x*y → p=x*y; p+p` | **same value** | 21 | 0 | 0.6s |
-| b5_sum3_tight | `(a+b)+c ↔ a+(b+c)` | both within `2u·Σ|x|` (tight constant) | 25 | 0 | 0.7s |
-| b6_sum_loop | 1 accumulator → 2 accumulators (even/odd) | both within `2n·u·Σ|x|` | 50 | 0 | 1.3s |
+Benchmarks (`./run.sh`; each verifies in about 2 s including the library):
 
-The b6 result is the one most useful in practice. Splitting a sum loop into independent accumulators is a
-standard speedup (it breaks the add dependency chain), and it is proved here against the **same** error
-contract as the plain loop. That fits the pipeline: original and candidate share one frozen contract.
+| File | What is proved |
+|---|---|
+| b2_half, b3_double, b4_cse | `x/2.0 → x*0.5`, `x+x → x*2.0`, reusing `x*y`: same float (finite inputs) |
+| b7_exact_all | `x*2.0 = x+x`, `x/2.0 = x*0.5`, `x−y = x+(−y)` for **all** inputs |
+| b8_special | `x*1.0 = x` and `x+(−0.0) = x` for all inputs; `x+0.0 ≠ x` (−0.0 case); NaN comparisons false; `∞*0 = NaN` |
+| b12_auto | nested originals (`(a+b)/2.0`, `(a*x+b)*x+c`) prove bit-exact contracts with no proof text |
+| b5_sum3_tight | `(a+b)+c ↔ a+(b+c)`, both within `2u·Σ\|x\|` |
+| b6_sum_loop | 1 accumulator → 2 accumulators, both within `2n·u·Σ\|x\|` |
+| b9_fma | `a*b+c ↔ a.mul_add(b,c)`, both within `3u(\|ab\|+\|c\|) + 2η` |
+| b10_cast | `(a as f64)+(b as f64) → ((a+b) as f64)` for i32: same float |
+| b11_two_sum | TwoSum is error-free: `s + e == a + b` exactly |
+| b1_sum3 | baseline with the older textbook model (`fmodel.rs`) |
+| x1_mid_wrong | **expected to fail:** `(a+b)/2 → a*0.5+b*0.5` is wrong (5e-324 → 0; MAX → MAX instead of ∞) |
 
-Wrong rewrites are not provable. `x/10.0 → x*0.1` is false on hardware (`3*0.1 = 0.30000000000000004`,
-but `3/10.0 = 0.3`), and the model gives no way to prove it, because `fval(0.1) ≠ 1/10`.
+The pipeline was tested end to end on a fixture crate, without the LLM:
+- Bit-exact run: `(a + b) * 0.5` and `a + -b` are accepted, and the patch is plain Rust.
+  `a*0.5 + b*0.5` is rejected. `-(b − a)` is rejected too, because it gives −0.0 where the
+  original gives +0.0.
+- Error-bound run: the contract is rejected without the flag. With the flag, `a + (b + c)` is
+  accepted. 77 of 500 outputs differ in the last bits, which the proved bound allows.
 
-## Is the trusted base right? (`python3 validate.py 300000`)
+## Is the trusted part right? (`validate/`)
 
-Every axiom is tested against this machine's real `f64` arithmetic, using exact fractions. The tests
-use 300k samples plus edge cases: subnormals, values near overflow, random bit patterns, and close
-values for cancellation. All axioms hold.
+`gen.rs` runs every operation in Rust (`-O`) on random and edge inputs and prints the bits.
+`validate_ieee.py` predicts each result from a line-by-line transcription of sections 1–3, with
+its own nearest-even search rather than Python's float rounding. It also checks the section 4b
+facts.
 
-Negative controls (`err ≤ u/2·|r|`, which is too tight) **fail** as expected, which shows the checker
-can find violations. The tests are evidence for the axioms, not a proof of them.
+200,000 cases per operation all match, as do about 1.2M rounding facts. Seven deliberately wrong
+rules are all caught (round-toward-zero, `-0 + -0 = +0`, `x*0.1 = x/10`, `sqrt(-0) = +0`, FMA as
+two roundings, `NaN < 1`, `as` rounding down). This is strong evidence for the trusted part, not
+a proof of it. It was tested on arm64 only.
 
-## Proof scope
+## Proof scope (for honest claims)
 
-- What is proved: round-to-nearest-even `f64` with `+ − × ÷`, finite inputs, and no overflow
-  (the contracts state input-size limits).
-- What is not covered: NaN/inf behaviour, FMA, `-ffast-math`, or x87 extended precision.
-  Rust on ARM64 and x86-64 SSE uses exact IEEE binary64, which matches the model.
-- Error contracts compare against the exact real-number answer. "Within `2n·u·Σ|x|`" is a guarantee
-  for both versions, not a claim that they return the same bits.
+- **Covered:** `f64` with round-to-nearest-even, which is Rust's only mode.
+- **Not covered:**
+  - f32;
+  - `powi`, `sin`, `exp` and other library functions (not correctly rounded and platform
+    dependent; treat them as black boxes);
+  - fast-math;
+  - x87 80-bit arithmetic (not used by Rust on x86-64 or arm64).
+- **Verus gap:** `-x` cannot be verified, because vstd gives floats no negation precondition.
+  Write `vopt_fneg(x)`; erasure turns it back into `-x`. This could be a small vstd PR.
+- **Error-bound claims** say "both versions are within B of exact math", not "same result".
 
 ## Next
 
-- Move `fmodel_r.rs` into the pipeline as a trusted file, as with `vopt_atomic.rs`, and add prompt guidance.
-- Add FMA (`mul_add`) and TwoSum (compensated sums). The TwoSum identity already passes `validate.py`.
-- Add Horner vs naive polynomial and dot products.
+- Mechanize the 4b facts (spacing, Sterbenz, TwoSum) from the bit definition, to shrink the trusted part.
+- Add f32 (same structure, different constants).
+- Run the agent on a real float-heavy target.

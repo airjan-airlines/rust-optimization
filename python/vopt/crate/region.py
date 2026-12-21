@@ -285,8 +285,10 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
             args += ["--entry", e]
         if st.allow_requires:
             args.append("--allow-requires")
+        if getattr(st, "float_tolerance", False):
+            args.append("--float-tolerance")
         r = vlab(args)
-        return {"ok": r.get("ok", False), "detail": "\n".join(r.get("problems", [])), "blackBoxes": r.get("blackBoxes", []), "conditional": r.get("conditional")}
+        return {"ok": r.get("ok", False), "detail": "\n".join(r.get("problems", [])), "blackBoxes": r.get("blackBoxes", []), "conditional": r.get("conditional"), "floatBounds": r.get("floatBounds", [])}
 
     def verus():
         r = ws.verify(st, on_log=on_log, stop=stop)
@@ -332,6 +334,8 @@ def opt_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_runs
         args = ["region-check", "--lifted", st.repo, "--cand", str(cd), "--pkg", st.pkg, "--pkg-dir", st.pkg_dir]
         if st.allow_requires:
             args.append("--allow-requires")
+        if getattr(st, "float_tolerance", False):
+            args.append("--float-tolerance")
         r = vlab(args, on_log=on_log, stop=stop, target_dir=Path(st.plain_target))
         if r.get("unchanged"):
             return {"ok": False, "detail": "the candidate's code is identical to the original (nothing to optimize yet)", **r}
@@ -355,6 +359,11 @@ def opt_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_runs
         if not r["ok"]:
             return r
         diff = _first_diff(op.read_text(), cpth.read_text())
+        bounded = next((x.get("floatBounds") for x in out if x.get("stage") == "boundary"), None)
+        if diff and bounded:
+            # error-bound float contracts allow different floats; Verus proved the bound
+            nd = sum(a != b for a, b in zip(op.read_text().splitlines(), cpth.read_text().splitlines()))
+            return {"ok": True, "cases": n, "differing": nd, "detail": f"outputs differ in {nd} of {n} cases, allowed by the proved float error bounds:\n{diff}"}
         return {"ok": diff is None, "cases": n, "detail": f"outputs differ:\n{diff}" if diff else ""}
 
     def bench_():
@@ -455,6 +464,12 @@ def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bo
     if res["crateTests"].get("ok") and stress_runs and uses_atomic_trace(st):
         res["stress"] = stress(tdir, st, stress_runs, on_log, stop)
     return res
+
+
+def uses_ieee_model(st: ws.State) -> bool:
+    d = cand_dir(st) / st.pkg_dir
+    return any("group_ieee64" in p.read_text(errors="ignore") or "vopt_ieee64" in p.read_text(errors="ignore").replace("mod vopt_ieee64;", "")
+               for p in d.rglob("*.rs") if "target" not in p.parts and p.name != "vopt_ieee64.rs")
 
 
 def uses_atomic_trace(st: ws.State) -> bool:
@@ -617,6 +632,8 @@ def make_run():
                     "blackBoxes": b.get("blackBoxes", []),
                     "proofScope": "conditional" if b.get("conditional") else "all-inputs",
                     "atomicTrace": uses_atomic_trace(st),
+                    "ieeeModel": uses_ieee_model(st),
+                    "floatBounds": next((x.get("floatBounds", []) for x in lift.get("stages", []) if x.get("stage") == "contracts"), []),
                     "trustedSpecs": _std_specs_used(st),
                 }
             )

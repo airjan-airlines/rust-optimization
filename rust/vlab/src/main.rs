@@ -89,6 +89,9 @@ enum Cmd {
         pkg_dir: String,
         #[arg(long)]
         allow_requires: bool,
+        /// accept float error-bound contracts `rabs(fval(o) - E) <= B` as pinning `o`
+        #[arg(long)]
+        float_tolerance: bool,
         #[arg(long, default_value_t = 900)]
         timeout: u64,
     },
@@ -106,6 +109,9 @@ enum Cmd {
         /// package name: enables the check for direct atomic operations in verus! code
         #[arg(long)]
         pkg: Option<String>,
+        /// accept float error-bound contracts `rabs(fval(o) - E) <= B` as pinning `o`
+        #[arg(long)]
+        float_tolerance: bool,
     },
     /// Region mode: write plain-Rust copies of the changed original files with the candidate's
     /// erased code spliced in
@@ -219,8 +225,14 @@ fn main() {
                 krate::splice(&file, &name, &read(&body)?, extra.as_deref(), &out)
             }
             Cmd::CrateSpec { file, target, candidate, allow_requires, pkg_dir } => krate::spec(&file, &target, candidate.as_deref(), allow_requires, pkg_dir.as_deref()),
-            Cmd::RegionCheck { lifted, cand, pkg, pkg_dir, allow_requires, timeout } => region::check(&lifted, &cand, &pkg, &pkg_dir, allow_requires, Duration::from_secs(timeout)),
-            Cmd::RegionLift { lifted, pkg_dir, entries, allow_requires, pkg } => region::lift(&lifted, pkg.as_deref(), &pkg_dir, &entries, allow_requires),
+            Cmd::RegionCheck { lifted, cand, pkg, pkg_dir, allow_requires, float_tolerance, timeout } => {
+                crate::verus::FLOAT_TOLERANCE.store(float_tolerance, std::sync::atomic::Ordering::Relaxed);
+                region::check(&lifted, &cand, &pkg, &pkg_dir, allow_requires, Duration::from_secs(timeout))
+            }
+            Cmd::RegionLift { lifted, pkg_dir, entries, allow_requires, pkg, float_tolerance } => {
+                crate::verus::FLOAT_TOLERANCE.store(float_tolerance, std::sync::atomic::Ordering::Relaxed);
+                region::lift(&lifted, pkg.as_deref(), &pkg_dir, &entries, allow_requires)
+            }
             Cmd::RegionSplice { pristine, lifted, cand, pkg, pkg_dir, lib, out, timeout } => region::splice(&pristine, &lifted, &cand, &pkg, &pkg_dir, &lib, &out, Duration::from_secs(timeout)),
             Cmd::CrateGuard { file, allow_unsafe } => krate::guard(&read(&file)?, allow_unsafe),
             Cmd::Gen { paste, out, prover } => {

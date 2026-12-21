@@ -269,7 +269,7 @@ fn verus_fns_in(src: &str, file: &str) -> Result<Vec<VFn>, String> {
 }
 
 /// Trusted files shipped by vopt: exempt from the bans, and must stay byte-identical.
-pub(crate) const TRUSTED_FILES: &[&str] = &["vopt_std_specs.rs", "vopt_atomic.rs"];
+pub(crate) const TRUSTED_FILES: &[&str] = &["vopt_std_specs.rs", "vopt_atomic.rs", "vopt_ieee64.rs"];
 
 fn uses_trace(f: &verus_syn::ItemFn) -> bool {
     let t = f.to_token_stream().to_string().replace(' ', "");
@@ -740,6 +740,7 @@ pub fn lift(lifted: &Path, pkg: Option<&str>, pkg_dir: &str, entries: &[String],
     }
     let views = views_of_with(&vs, &struct_fields(&pdir));
     let mut conditional = false;
+    let mut float_bounds: Vec<Value> = vec![];
     let mut contracts = vec![];
     for e in entries {
         let (owner, name) = match e.rsplit_once("::") {
@@ -766,7 +767,18 @@ pub fn lift(lifted: &Path, pkg: Option<&str>, pkg_dir: &str, entries: &[String],
                 }
                 for o in &outs {
                     if !sp.ensures.iter().any(|c| crate::verus::pins(c, o, &outs)) {
-                        problems.push(format!("`{e}`: no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`, with `old(..)` for initial values of `&mut` parameters)"));
+                        problems.push(format!("`{e}`: no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`, with `old(..)` for initial values of `&mut` parameters; for floats `same({o}, <expression>)`)"));
+                    }
+                    let exact = sp.ensures.iter().any(|c| {
+                        let on = crate::verus::FLOAT_TOLERANCE.swap(false, std::sync::atomic::Ordering::Relaxed);
+                        let p = crate::verus::pins(c, o, &outs);
+                        crate::verus::FLOAT_TOLERANCE.store(on, std::sync::atomic::Ordering::Relaxed);
+                        p
+                    });
+                    if !exact {
+                        for c in sp.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs)) {
+                            float_bounds.push(json!({ "fn": e, "output": o, "bound": c }));
+                        }
                     }
                 }
             }
@@ -774,7 +786,7 @@ pub fn lift(lifted: &Path, pkg: Option<&str>, pkg_dir: &str, entries: &[String],
         problems.extend(lossy_view_problems(&views, &v.item, &owner, e, &BTreeSet::new()));
         contracts.push(json!({ "fn": e, "spec": sp }));
     }
-    json!({ "ok": problems.is_empty(), "problems": problems, "contracts": contracts, "blackBoxes": boxes, "conditional": conditional })
+    json!({ "ok": problems.is_empty(), "problems": problems, "contracts": contracts, "blackBoxes": boxes, "conditional": conditional, "floatBounds": float_bounds })
 }
 
 // ------------------------------------------------------------------ check
@@ -1001,6 +1013,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
     let mut spec_roots: BTreeSet<String> = BTreeSet::new();
     let mut contracts: Vec<Value> = vec![];
     let mut conditional = false;
+    let mut float_bounds: Vec<Value> = vec![];
     for e in &exposed_fns {
         let l = find(&vl, &e.owner, &e.name, true);
         let label = match &e.owner {
@@ -1030,7 +1043,18 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
             Ok(outs) => {
                 for o in &outs {
                     if !ls.ensures.iter().any(|c| crate::verus::pins(c, o, &outs)) {
-                        problems.push(format!("`{label}` (original): no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`)"));
+                        problems.push(format!("`{label}` (original): no ensures clause pins output `{o}` (need `{o} == <expression of the inputs>`; for floats `same({o}, <expression>)`)"));
+                    }
+                    let exact = ls.ensures.iter().any(|c| {
+                        let on = crate::verus::FLOAT_TOLERANCE.swap(false, std::sync::atomic::Ordering::Relaxed);
+                        let p = crate::verus::pins(c, o, &outs);
+                        crate::verus::FLOAT_TOLERANCE.store(on, std::sync::atomic::Ordering::Relaxed);
+                        p
+                    });
+                    if !exact {
+                        for c in ls.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs)) {
+                            float_bounds.push(json!({ "fn": label, "output": o, "bound": c }));
+                        }
                     }
                 }
             }
@@ -1120,6 +1144,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
         "contracts": contracts,
         "frozenSpecs": frozen_specs,
         "refinedTypes": refined_types,
+        "floatBounds": float_bounds,
         "conditional": conditional,
         "blackBoxes": boxes,
         "unchanged": cset.is_empty() && touched_names.is_empty() && touched_headers.is_empty(),
@@ -1667,5 +1692,30 @@ impl B {
         got.sort();
         assert_eq!(got, vec!["", "a::", "a::c::", "b::"]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn float_fneg_erases_to_minus() {
+        let mut f = syn::parse_file("fn f(x: f64, y: f64) -> f64 { let a = vopt_fneg(y); crate::vopt_ieee64::vopt_fneg(x + y) * a }").unwrap();
+        crate::krate::ghost_fold(&mut f);
+        let g = syn::parse_file("fn f(x: f64, y: f64) -> f64 { let a = -y; -(x + y) * a }").unwrap();
+        assert_eq!(f.to_token_stream().to_string(), g.to_token_stream().to_string());
+    }
+
+    #[test]
+    fn float_pins() {
+        use crate::verus::{pins, FLOAT_TOLERANCE};
+        use std::sync::atomic::Ordering::Relaxed;
+        let outs = vec!["r".to_string()];
+        assert!(pins("same(r, fadd(fmul(a, b), c))", "r", &outs));
+        assert!(!pins("same(r, fadd(r, c))", "r", &outs));
+        assert!(!pins("same(a, r)", "r", &outs));
+        let bound = "rabs(fval(r) - (fval(a) + fval(b))) <= U() * rabs(fval(a) + fval(b))";
+        FLOAT_TOLERANCE.store(false, Relaxed);
+        assert!(!pins(bound, "r", &outs));
+        FLOAT_TOLERANCE.store(true, Relaxed);
+        assert!(pins(bound, "r", &outs));
+        assert!(!pins("rabs(fval(r) - fval(a)) <= rabs(fval(r))", "r", &outs));
+        FLOAT_TOLERANCE.store(false, Relaxed);
     }
 }

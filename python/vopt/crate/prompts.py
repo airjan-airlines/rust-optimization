@@ -309,6 +309,19 @@ def parse_json_array(text: str) -> list:
         return []
 
 
+FLOAT_EXACT = """- Float outputs of observable functions must be pinned exactly (`same(r, ...)`): only the valid
+  rewrites above are possible."""
+FLOAT_TOL = """- The user allowed ERROR-BOUND contracts for float outputs: `rabs(fval(r) - E) <= B`, with E the
+  exact real-number result (e.g. `fval(a) * fval(b) + fval(c)`) and B a bound. The ORIGINAL must be
+  proved within B too, and the bound is frozen with the contract; the result is listed for review,
+  so keep B as tight as the original allows (e.g. `n * U() * sum_abs` for a sum of n terms).
+  This unlocks the rewrites listed as not valid (reassociation, several accumulators, SIMD-style
+  reordering, `mul_add`). Error lemmas: `lemma_rnd_err(r)` (|rnd(r) - r| <= U()|r| + ETA()),
+  `lemma_rnd_err_add(x, y)` (no ETA for sums), `lemma_add/sub/mul/div/fma(x, y, o)` (finite, no
+  overflow), `lemma_rnd_mono`, `lemma_consts`. Real-number steps need `by (nonlinear_arith)` with the
+  facts listed in `requires`; keep the inputs bounded (e.g. `rabs(fval(x)) <= MAXF() / 1024`) so
+  nothing overflows. TwoSum (`ax_two_sum`) gives error-free sums for compensated summation."""
+
 REGION_TASK = """You are optimizing real Rust code for speed, with every change PROVED equivalent by Verus.
 You may change any code in the package: several functions, new private helpers, private types.
 
@@ -393,6 +406,29 @@ same results from the same responses. Everything between atomic operations may c
 Black boxes cannot be combined with traces. After the patch, the crate's tests run many times
 (stress) as a safety net.
 
+## Code with floats (f64): the IEEE 754 model
+Verus alone knows nothing about f64 arithmetic. `crate::vopt_ieee64` (read {ieee_file}; trusted,
+validated against the hardware) gives every f64 operation its exact IEEE 754 meaning:
+    use crate::vopt_ieee64::*;
+    broadcast use group_ieee64;   // + - * / == < <= > >= `as` casts, x.sqrt(), x.mul_add(y, z), x.abs()
+Write `vopt_fneg(x)` for `-x` (Verus cannot verify unary minus on floats; it erases back to `-x`).
+f32 is not modelled.
+- Values: `fval(x)` is the exact real value of a finite float; `fin(x)`, `isnan(x)`, `isinf(x)`, `neg(x)`
+  (sign bit). `rnd(r)` is round-to-nearest-even of a real. `U()` = 2^-53, `MAXF()` = largest float.
+- Exact contracts: `fadd/fsub/fmul/fdiv/fsqrt/ffma` are THE IEEE results; `same(a, b)` means identical
+  bits or both NaN (Rust leaves NaN bits unspecified). Pin a float output with
+      ensures same(r, fadd(fmul(a, b), c))
+  and prove each step with `lemma_fadd(x, y, o)` etc. (`o` is the computed value; they give
+  `same(o, fadd(x, y))`), `lemma_fadd_cong` to chain through NaN, `lemma_same_trans`.
+- Exact rewrites that ARE valid: reusing a computed value, `x * 2.0 <-> x + x`, `x / 2^k <-> x * 2^-k`,
+  `x - y <-> x + (-y)`, `x * 1.0 -> x`, `x + (-0.0) -> x`, operand swaps (`a + b <-> b + a`), int
+  sums below 2^53 converted once. Prove them from `res_add/res_mul/...` (section 3 of the file),
+  `lemma_rnd_repr`, `lemma_rnd_double`, `lemma_rnd_int`, `lemma_sterbenz`, `lemma_fval_sign`, `lemma_same_by`.
+- NOT valid (they change results): reassociating `(a+b)+c`, distributing, `x / c -> x * (1/c)` unless c
+  is a power of two, `a*b + c -> mul_add`, `x + 0.0 -> x` (wrong for -0.0), `x * 0.0 -> 0.0` (NaN, inf),
+  `x - x -> 0.0`, reordering a sum, splitting a sum into several accumulators.
+{float_tolerance_rule}
+
 ## Rules (the check enforces them)
 - ORIGINAL: only specs, proofs and `verus!` wrappers may be added; its erased code must be identical.
 - Contracts of observable functions and every spec fn they use: identical in both copies.
@@ -449,6 +485,8 @@ def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = ""
         std_specs=", ".join(std_spec_names()) or "(none)",
         std_specs_file=st.path(st.pkg_dir) / "src" / "vopt_std_specs.rs",
         atomic_file=st.path(st.pkg_dir) / "src" / "vopt_atomic.rs",
+        ieee_file=st.path(st.pkg_dir) / "src" / "vopt_ieee64.rs",
+        float_tolerance_rule=FLOAT_TOL if getattr(st, "float_tolerance", False) else FLOAT_EXACT,
         guide=GUIDE,
         index=VSTD_INDEX,
         facts=VERUS_FACTS,

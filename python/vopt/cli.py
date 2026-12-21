@@ -299,6 +299,7 @@ def cmd_region(a: argparse.Namespace) -> int:
         "surveyHint": a.survey_hint or "",
         "allowRequires": a.allow_requires,
         "stressRuns": a.stress_runs,
+        "floatTolerance": a.float_tolerance,
     }
     run_id = new_run_id(f"region-{repo.name}-{a.pkg}")
     (RUNS / "crate").mkdir(parents=True, exist_ok=True)
@@ -337,6 +338,13 @@ def region_short(e: dict) -> str:
             bits.append("trusts reviewed std specs: " + ", ".join(e["trustedSpecs"]))
         if e.get("blackBoxes"):
             bits.append("black boxes: " + ", ".join(e["blackBoxes"]))
+        if e.get("ieeeModel"):
+            bits.append("trusts the IEEE 754 f64 model (vopt_ieee64.rs)")
+        for fb in e.get("floatBounds") or []:
+            import re as _re
+
+            b = _re.sub(r"(\w) \(", r"\1(", fb["bound"]).replace("( ", "(").replace(" )", ")").replace(" ,", ",")
+            bits.append(f"{fb['fn']}: result may differ from the original; proved |{fb['output']} - exact| bound: {b}")
         if e.get("atomicTrace"):
             st_ = e.get("stress") or {}
             bits.append("same atomic trace" + (f"; stress {st_.get('runs', 0) - st_.get('failed', 0)}/{st_.get('runs', 0)} passed" if st_ else ""))
@@ -418,6 +426,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--skip-crate-benches", action="store_true")
     rg.add_argument("--allow-requires", action="store_true")
     rg.add_argument("--stress-runs", type=int, default=50, help="extra crate-test runs when the change touches atomic code")
+    rg.add_argument("--float-tolerance", action="store_true", help="accept float error-bound contracts (results may differ from the original within a proved bound; each bound is listed in the result)")
     rg.add_argument("--model", default=DEFAULT_MODEL)
     rg.add_argument("--effort", default="high")
     rg.add_argument("--quiet", action="store_true")

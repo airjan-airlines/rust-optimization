@@ -161,6 +161,7 @@ class State:
     target: str = ""  # `name` or `Type::name`
     vstd_path: Optional[str] = None
     allow_requires: bool = False
+    float_tolerance: bool = False  # accept float error-bound contracts (human opt-in)
 
     @property
     def cand_name(self) -> str:
@@ -247,6 +248,10 @@ def import_vstd(lib_rs: Path) -> None:
             depth = t.count("[") - t.count("]")
             i += 1
             continue
+        if t.startswith("///") and not t.startswith("////"):
+            break  # an outer doc comment belongs to the next item: insert before it
+        if t.startswith("/**") and not t.startswith("/**/"):
+            break
         if t == "" or t.startswith("//"):
             i += 1
             continue
@@ -271,23 +276,28 @@ def std_spec_names() -> list[str]:
 
 
 ATOMIC_TRACE = Path(__file__).with_name("atomic_trace.rs")
-TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE}
+IEEE64 = Path(__file__).with_name("ieee64.rs")
+TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE, "vopt_ieee64.rs": IEEE64}
 
 
 def install_std_specs(lib_rs: Path) -> None:
-    """Copy the reviewed std specs and atomic wrappers into the crate as `mod vopt_std_specs` /
-    `mod vopt_atomic` (before the erasure snapshot, so they are part of the baseline)."""
+    """Copy the reviewed std specs, atomic wrappers and IEEE float model into the crate as
+    `mod vopt_std_specs` / `mod vopt_atomic` / `mod vopt_ieee64` (before the erasure snapshot, so
+    they are part of the baseline)."""
     shutil.copy2(STD_SPECS, lib_rs.parent / "vopt_std_specs.rs")
     shutil.copy2(ATOMIC_TRACE, lib_rs.parent / "vopt_atomic.rs")
+    shutil.copy2(IEEE64, lib_rs.parent / "vopt_ieee64.rs")
     s = lib_rs.read_text()
     if "mod vopt_std_specs;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
     if "mod vopt_atomic;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_atomic; // vopt: traced atomic wrappers (trusted)\n", 1)
+    if "mod vopt_ieee64;" not in s:
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_ieee64; // vopt: IEEE 754 f64 model (trusted)\n", 1)
     lib_rs.write_text(s)
 
 
-def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False) -> State:
+def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False, float_tolerance: bool = False) -> State:
     run_dir.mkdir(parents=True, exist_ok=True)
     repo = run_dir / "repo"
     subprocess.run(
@@ -323,6 +333,7 @@ def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = N
         run_dir=str(run_dir),
         vstd_path=vstd_path,
         allow_requires=allow_requires,
+        float_tolerance=float_tolerance,
     )
     st.save()
     return st

@@ -127,7 +127,7 @@ class CrateRun:
 
     def setup(self) -> bool:
         self.emit("crate_run_started", repo=str(self.repo_src), pkg=self.pkg, opts=self.opts, runDir=str(self.run_dir))
-        r = self.stage("setup", lambda: {"ok": True, "state": ws.create(self.repo_src, self.pkg, self.run_dir, self.opts.get("vstdPath"), bool(self.opts.get("allowRequires"))).__dict__})
+        r = self.stage("setup", lambda: {"ok": True, "state": ws.create(self.repo_src, self.pkg, self.run_dir, self.opts.get("vstdPath"), bool(self.opts.get("allowRequires")), bool(self.opts.get("floatTolerance"))).__dict__})
         if not r["ok"]:
             return False
         self.st = ws.State.load(self.run_dir)

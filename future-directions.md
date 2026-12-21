@@ -39,9 +39,18 @@ Two uses, in order of value:
 
 **When.** Only after a real-crate run shows the agent wasting steps searching, or the boundary asking for pointless contracts. The one gpt-6 run so far (fixture, 16 steps) had no navigation trouble. Cost: about half a day for the index reader.
 
-## 4. Floats
+## 4. Floats — 4a and 4b BUILT 2026-12-21 (branch `verus-floats`)
 
-What Verus has today (tested 2026-12-17):
+**Status.** `python/vopt/crate/ieee64.rs` is a full IEEE 754 binary64 model for Verus: values from
+bits, round-to-nearest-even, NaN, infinities, signed zeros, overflow, `+ - * /`, `sqrt`, `mul_add`,
+`abs`, negation, comparisons and int/f64 casts. It subsumes 4a: the exact spec functions
+(`fadd`, `fmul`, ...) give bit-exact contracts. Error-bound contracts are a human opt-in
+(`--float-tolerance`), and each accepted bound is listed in the result. The trusted part is
+validated against the hardware (`spike/float_model/validate/`). Details and results:
+`spike/float_model/README.md`. 4c (a `by (float)` mode in Verus) is still open; one small vstd gap
+turned up (no negation precondition for floats, so `-x` cannot be verified).
+
+What Verus had before this (tested 2026-12-17):
 - **Spec type `real`:** an exact real-number spec type, which works (for example `0 < a < b ⇒ a² < b²` proved with `nonlinear_arith`).
 - **Float arithmetic:** float `+ - * /` are uninterpreted relations (`add_ensures`). Nothing can be proved about the results, even with `by (bit_vector)`; "`x*y` computed twice is equal" fails.
 - **Bit-level float facts:** only `is_nan`, `is_finite`, `to_bits`.
