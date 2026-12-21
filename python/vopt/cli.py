@@ -339,7 +339,8 @@ def region_short(e: dict) -> str:
         if e.get("blackBoxes"):
             bits.append("black boxes: " + ", ".join(e["blackBoxes"]))
         if e.get("ieeeModel"):
-            bits.append("trusts the IEEE 754 f64 model (vopt_ieee64.rs)")
+            models = e["ieeeModel"] if isinstance(e["ieeeModel"], list) else ["f64"]
+            bits.append("trusts the IEEE 754 model (" + ", ".join(f"{m}: vopt_ieee{m[1:]}.rs" for m in models) + ")")
         for fb in e.get("floatBounds") or []:
             import re as _re
 

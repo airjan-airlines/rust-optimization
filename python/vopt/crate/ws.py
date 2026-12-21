@@ -277,21 +277,25 @@ def std_spec_names() -> list[str]:
 
 ATOMIC_TRACE = Path(__file__).with_name("atomic_trace.rs")
 IEEE64 = Path(__file__).with_name("ieee64.rs")
-TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE, "vopt_ieee64.rs": IEEE64}
+IEEE32 = Path(__file__).with_name("ieee32.rs")  # generated from ieee64.rs by gen_ieee32.py
+TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE, "vopt_ieee64.rs": IEEE64, "vopt_ieee32.rs": IEEE32}
 
 
 def install_std_specs(lib_rs: Path) -> None:
     """Copy the reviewed std specs, atomic wrappers and IEEE float model into the crate as
-    `mod vopt_std_specs` / `mod vopt_atomic` / `mod vopt_ieee64` (before the erasure snapshot, so
+    `mod vopt_std_specs` / `mod vopt_atomic` / `mod vopt_ieee64` / `mod vopt_ieee32` (before the erasure snapshot, so
     they are part of the baseline)."""
     shutil.copy2(STD_SPECS, lib_rs.parent / "vopt_std_specs.rs")
     shutil.copy2(ATOMIC_TRACE, lib_rs.parent / "vopt_atomic.rs")
     shutil.copy2(IEEE64, lib_rs.parent / "vopt_ieee64.rs")
+    shutil.copy2(IEEE32, lib_rs.parent / "vopt_ieee32.rs")
     s = lib_rs.read_text()
     if "mod vopt_std_specs;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
     if "mod vopt_atomic;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_atomic; // vopt: traced atomic wrappers (trusted)\n", 1)
+    if "mod vopt_ieee32;" not in s:
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_ieee32; // vopt: IEEE 754 f32 model (trusted)\n", 1)
     if "mod vopt_ieee64;" not in s:
         s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_ieee64; // vopt: IEEE 754 f64 model (trusted)\n", 1)
     lib_rs.write_text(s)

@@ -95,7 +95,7 @@ impl VisitMut for StripGhost {
         // `vopt_fneg(x)` (any path) -> `-x`: Verus cannot verify unary minus on floats
         if let syn::Expr::Call(c) = e {
             if let syn::Expr::Path(p) = &*c.func {
-                if p.path.segments.last().map(|s| s.ident == "vopt_fneg").unwrap_or(false) && c.args.len() == 1 {
+                if p.path.segments.last().map(|s| (s.ident == "vopt_fneg" || s.ident == "vopt_fneg32")).unwrap_or(false) && c.args.len() == 1 {
                     let arg = c.args[0].clone();
                     let simple = matches!(arg, syn::Expr::Path(_) | syn::Expr::Lit(_) | syn::Expr::Call(_) | syn::Expr::MethodCall(_) | syn::Expr::Field(_) | syn::Expr::Index(_) | syn::Expr::Paren(_));
                     let arg = if simple { arg } else { syn::Expr::Paren(syn::ExprParen { attrs: vec![], paren_token: Default::default(), expr: Box::new(arg) }) };

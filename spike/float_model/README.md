@@ -1,8 +1,13 @@
 # IEEE 754 floats for Verus
 
-The agent rewrites `f64` code, and Verus proves the new code is correct. Verus alone treats float
-operations as unknown functions, so we supply a model of IEEE 754 binary64:
-`python/vopt/crate/ieee64.rs` (symlinked here as `ieee64.rs`).
+The agent rewrites `f64` and `f32` code, and Verus proves the new code is correct. Verus alone
+treats float operations as unknown functions, so we supply a model of IEEE 754:
+- binary64 (`f64`): `python/vopt/crate/ieee64.rs` (symlinked here as `ieee64.rs`);
+- binary32 (`f32`): `python/vopt/crate/ieee32.rs`, **generated** from ieee64.rs by `gen_ieee32.py`.
+  The script swaps the format constants (mantissa 52 → 23 bits, exponent 11 → 8 bits, bias
+  1023 → 127, ...) and adds a `32` suffix to every name (`fval32`, `same32`, `fadd32`,
+  `lemma_mul_half32`, ...). It also adds the `f32 as f64` (exact) and `f64 as f32` (rounded) casts.
+  Every definition and proof is written once; a test fails if ieee32.rs drifts from ieee64.rs.
 
 We did not change IEEE itself. The hardware follows IEEE, so any other rule would be unsound.
 The model *is* the standard, written as Verus specs.
@@ -18,7 +23,8 @@ All of this is on our side. Verus itself is unchanged.
 | 3. Semantics | the result of every operation, including NaN, ±∞, ±0, overflow (IEEE 754-2019 §4–7) | no (definitions) |
 | 4a. Rust = IEEE | 24 rules: Rust's `+ − × ÷`, `sqrt`, `mul_add`, `abs`, negation, `== != < <= > >=` and int↔f64 casts behave as section 3 says | **yes** |
 | 4b. Number facts | 14 facts about the set of f64 values (nearest float exists and is unique, spacing, grid, TwoSum, Sterbenz, …) | **yes** |
-| 5. Derived | error bounds, monotonicity, symmetry, exactness rules, exact spec functions, rewrite rules | no (113 items proved, 0 admits) |
+| 5. Derived | error bounds, monotonicity, symmetry, exactness rules, exact spec functions, rewrite rules | no (113 items proved per format, 0 admits) |
+| 6. f32 only | `f32 as f64` is exact; `f64 as f32` rounds to nearest-even | **yes** (2 rules) |
 
 Rust's one source of non-determinism (RFC 3514) is the bit pattern of a NaN result. The model
 says only "it is a NaN", and `same(a, b)` treats any two NaNs as equal.
@@ -50,6 +56,7 @@ Benchmarks (`./run.sh`; each verifies in about 2 s including the library):
 | b9_fma | `a*b+c ↔ a.mul_add(b,c)`, both within `3u(\|ab\|+\|c\|) + 2η` |
 | b10_cast | `(a as f64)+(b as f64) → ((a+b) as f64)` for i32: same float |
 | b11_two_sum | TwoSum is error-free: `s + e == a + b` exactly |
+| b13_f32 | f32: `x/2.0 → x*0.5` and `x+x → x*2.0` for all inputs; `(x as f64) as f32 == x`; `(a+b)+c ↔ a+(b+c)` within `2u·Σ\|x\|` (u = 2^-24) |
 | b1_sum3 | baseline with the older textbook model (`fmodel.rs`) |
 | x1_mid_wrong | **expected to fail:** `(a+b)/2 → a*0.5+b*0.5` is wrong (5e-324 → 0; MAX → MAX instead of ∞) |
 
@@ -59,10 +66,12 @@ The pipeline was tested end to end on a fixture crate, without the LLM:
   original gives +0.0.
 - Error-bound run: the contract is rejected without the flag. With the flag, `a + (b + c)` is
   accepted. 77 of 500 outputs differ in the last bits, which the proved bound allows.
+- f32 run: `x / 2.0 → x * 0.5` and `a - b → a + -b` accepted; `-(b - a)` rejected.
 
 ## Is the trusted part right? (`validate/`)
 
-`gen.rs` runs every operation in Rust (`-O`) on random and edge inputs and prints the bits.
+`gen.rs` (f64) and `gen32.rs` (f32, plus the f32 ↔ f64 casts) run every operation in Rust (`-O`)
+on random and edge inputs and print the bits. `validate_ieee.py` checks f64; `--f32` checks f32.
 `validate_ieee.py` predicts each result from a line-by-line transcription of sections 1–3, with
 its own nearest-even search rather than Python's float rounding. It also checks the section 4b
 facts.
@@ -74,9 +83,8 @@ a proof of it. It was tested on arm64 only.
 
 ## Proof scope (for honest claims)
 
-- **Covered:** `f64` with round-to-nearest-even, which is Rust's only mode.
+- **Covered:** `f64` and `f32` with round-to-nearest-even, which is Rust's only mode.
 - **Not covered:**
-  - f32;
   - `powi`, `sin`, `exp` and other library functions (not correctly rounded and platform
     dependent; treat them as black boxes);
   - fast-math;
@@ -88,5 +96,4 @@ a proof of it. It was tested on arm64 only.
 ## Next
 
 - Mechanize the 4b facts (spacing, Sterbenz, TwoSum) from the bit definition, to shrink the trusted part.
-- Add f32 (same structure, different constants).
 - Run the agent on a real float-heavy target.

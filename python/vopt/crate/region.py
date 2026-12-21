@@ -466,10 +466,16 @@ def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bo
     return res
 
 
-def uses_ieee_model(st: ws.State) -> bool:
+def uses_ieee_model(st: ws.State) -> list[str]:
+    """Which IEEE float models the candidate's code uses: a subset of ["f64", "f32"]."""
     d = cand_dir(st) / st.pkg_dir
-    return any("group_ieee64" in p.read_text(errors="ignore") or "vopt_ieee64" in p.read_text(errors="ignore").replace("mod vopt_ieee64;", "")
-               for p in d.rglob("*.rs") if "target" not in p.parts and p.name != "vopt_ieee64.rs")
+    texts = [p.read_text(errors="ignore") for p in d.rglob("*.rs")
+             if "target" not in p.parts and p.name not in ("vopt_ieee64.rs", "vopt_ieee32.rs")]
+    used = []
+    for fmt, w in (("f64", "64"), ("f32", "32")):
+        if any(f"group_ieee{w}" in t or f"vopt_ieee{w}" in t.replace(f"mod vopt_ieee{w};", "") for t in texts):
+            used.append(fmt)
+    return used
 
 
 def uses_atomic_trace(st: ws.State) -> bool:

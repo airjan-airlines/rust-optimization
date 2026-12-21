@@ -269,7 +269,7 @@ fn verus_fns_in(src: &str, file: &str) -> Result<Vec<VFn>, String> {
 }
 
 /// Trusted files shipped by vopt: exempt from the bans, and must stay byte-identical.
-pub(crate) const TRUSTED_FILES: &[&str] = &["vopt_std_specs.rs", "vopt_atomic.rs", "vopt_ieee64.rs"];
+pub(crate) const TRUSTED_FILES: &[&str] = &["vopt_std_specs.rs", "vopt_atomic.rs", "vopt_ieee64.rs", "vopt_ieee32.rs"];
 
 fn uses_trace(f: &verus_syn::ItemFn) -> bool {
     let t = f.to_token_stream().to_string().replace(' ', "");
@@ -1710,6 +1710,7 @@ impl B {
         assert!(pins("same(r, fadd(fmul(a, b), c))", "r", &outs));
         assert!(!pins("same(r, fadd(r, c))", "r", &outs));
         assert!(!pins("same(a, r)", "r", &outs));
+        assert!(pins("same32(r, fdiv32(a, b))", "r", &outs));
         let bound = "rabs(fval(r) - (fval(a) + fval(b))) <= U() * rabs(fval(a) + fval(b))";
         FLOAT_TOLERANCE.store(false, Relaxed);
         assert!(!pins(bound, "r", &outs));

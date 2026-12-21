@@ -276,21 +276,21 @@ fn split_top_comma(ts: TokenStream) -> Option<(String, TokenStream)> {
 /// `same(o, E)`: o is the IEEE result E (bit-identical, or both NaN; Rust does not fix NaN bits).
 fn pins_same(toks: &[TokenTree], o: &str, outs: &[String]) -> bool {
     let [TokenTree::Ident(f), TokenTree::Group(g)] = toks else { return false };
-    if f != "same" || g.delimiter() != proc_macro2::Delimiter::Parenthesis {
+    if (f != "same" && f != "same32") || g.delimiter() != proc_macro2::Delimiter::Parenthesis {
         return false;
     }
     let Some((lhs, rhs)) = split_top_comma(g.stream()) else { return false };
     (lhs == o || lhs == format!("*{o}")) && !outs.iter().any(|x| mentions(rhs.clone(), x))
 }
 
-/// `rabs(fval(o) - E) <= B` with E, B free of outputs.
+/// `rabs(fval(o) - E) <= B` with E, B free of outputs (f32: `rabs32`, `fval32`).
 pub(crate) fn float_bound(clause: &str, o: &str, outs: &[String]) -> bool {
     let Ok(ts) = clause.parse::<TokenStream>() else { return false };
     let toks: Vec<TokenTree> = ts.into_iter().collect();
     let (Some(TokenTree::Ident(f)), Some(TokenTree::Group(g)), Some(TokenTree::Punct(lt)), Some(TokenTree::Punct(eq))) = (toks.first(), toks.get(1), toks.get(2), toks.get(3)) else {
         return false;
     };
-    if f != "rabs" || lt.as_char() != '<' || eq.as_char() != '=' {
+    if (f != "rabs" && f != "rabs32") || lt.as_char() != '<' || eq.as_char() != '=' {
         return false;
     }
     let inner: Vec<TokenTree> = g.stream().into_iter().collect();
@@ -300,7 +300,7 @@ pub(crate) fn float_bound(clause: &str, o: &str, outs: &[String]) -> bool {
     let a = arg.stream().to_string().replace(' ', "");
     let e: TokenStream = inner[3..].iter().cloned().collect();
     let b: TokenStream = toks[4..].iter().cloned().collect();
-    fv == "fval" && (a == o || a == format!("*{o}")) && minus.as_char() == '-' && !inner[3..].is_empty() && !toks[4..].is_empty()
+    (fv == "fval" || fv == "fval32") && (a == o || a == format!("*{o}")) && minus.as_char() == '-' && !inner[3..].is_empty() && !toks[4..].is_empty()
         && !outs.iter().any(|x| mentions(e.clone(), x) || mentions(b.clone(), x))
 }
 

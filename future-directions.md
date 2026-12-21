@@ -39,11 +39,12 @@ Two uses, in order of value:
 
 **When.** Only after a real-crate run shows the agent wasting steps searching, or the boundary asking for pointless contracts. The one gpt-6 run so far (fixture, 16 steps) had no navigation trouble. Cost: about half a day for the index reader.
 
-## 4. Floats — 4a and 4b BUILT 2026-12-21 (branch `verus-floats`)
+## 4. Floats — 4a and 4b BUILT 2026-12-21, f32 too (branch `verus-floats`)
 
 **Status.** `python/vopt/crate/ieee64.rs` is a full IEEE 754 binary64 model for Verus: values from
 bits, round-to-nearest-even, NaN, infinities, signed zeros, overflow, `+ - * /`, `sqrt`, `mul_add`,
-`abs`, negation, comparisons and int/f64 casts. It subsumes 4a: the exact spec functions
+`abs`, negation, comparisons and int/f64 casts. `ieee32.rs` is the same model for f32, generated
+from it by `gen_ieee32.py` (plus f32 ↔ f64 casts). It subsumes 4a: the exact spec functions
 (`fadd`, `fmul`, ...) give bit-exact contracts. Error-bound contracts are a human opt-in
 (`--float-tolerance`), and each accepted bound is listed in the result. The trusted part is
 validated against the hardware (`spike/float_model/validate/`). Details and results:
@@ -103,6 +104,33 @@ Connect Rust's `f32`/`f64` operations to Z3's IEEE float theory, as a proof mode
 - **Precedent:** Stainless (the Scala verifier) added float support this way using Bitwuzla ([arXiv 2601.14059](https://www.arxiv.org/pdf/2601.14059)).
 - **First step:** ask the Verus maintainers (GitHub discussion or Zulip) whether they have plans. The float operation names in the binary suggest some groundwork exists.
 - **Value:** a merged Verus PR is valuable on its own, independent of this pipeline.
+
+### 4d. Library math functions (`sin`, `exp`, `ln`, `pow`, ...) — NOT DONE
+
+IEEE does not require these to be correctly rounded. Rust calls the platform's math library,
+and its documentation leaves their precision unspecified, so macOS, glibc and musl give
+different answers. Three levels:
+
+| Level | What it allows | Cost | Catch |
+|---|---|---|---|
+| a. Black box (deterministic, unknown function) | rewrites that keep the calls: reuse `sin(x)` instead of computing it twice, move a call out of a loop, reorder code around it | hours | LLVM may compute `sin(constant)` at build time with its own math, so "same input, same output" can fail between a build-time and a runtime result. Cover only calls on runtime values. |
+| b. Error-bounded spec (e.g. "`exp(x)` within 1 ulp of eˣ") | error bounds that pass through these calls | weeks | Verus has no sin or exp on `real`, so describe them by properties (bounds, monotonicity, identities). ulp bounds are documented only for some libraries (glibc yes, macOS no), so claims are per platform and tested against high precision, not proved. |
+| c. Correctly rounded library (CORE-MATH) | the exact model, `exp(x) = rnd(eˣ)`, like `+` and `sqrt` | b, plus a dependency change | the crate must switch math libraries, which changes its results: the user has to accept that. |
+
+Plan: a first (most real speedups), b only if a target needs error bounds through these calls.
+
+### 4e. Fast-math — NOT DONE (probably not needed)
+
+Rust has no global fast-math switch. It has the unstable `*_fast` intrinsics (undefined behaviour
+if any input or result is NaN or infinite) and the newer "algebraic" float operations (the
+compiler may reorder and fuse; check whether these are stable before relying on them). Their
+result is "some rewrite of the expression", which is hard to model exactly.
+- **Already covered another way:** under `--float-tolerance` the agent writes the reordering
+  explicitly (several running totals, reassociation, `mul_add`), and Verus proves the bound for
+  that exact code. That gives the same speed, and explicit multi-accumulator code vectorizes.
+- **If a target already uses the `*_fast` intrinsics:** Verus can prove the inputs and results
+  are always finite, so the undefined behaviour cannot happen. Bounding the value would need a
+  "some reordering" spec.
 
 ---
 

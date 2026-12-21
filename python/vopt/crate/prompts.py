@@ -406,20 +406,27 @@ same results from the same responses. Everything between atomic operations may c
 Black boxes cannot be combined with traces. After the patch, the crate's tests run many times
 (stress) as a safety net.
 
-## Code with floats (f64): the IEEE 754 model
-Verus alone knows nothing about f64 arithmetic. `crate::vopt_ieee64` (read {ieee_file}; trusted,
+## Code with floats (f64, f32): the IEEE 754 model
+Verus alone knows nothing about float arithmetic. `crate::vopt_ieee64` (read {ieee_file}; trusted,
 validated against the hardware) gives every f64 operation its exact IEEE 754 meaning:
     use crate::vopt_ieee64::*;
     broadcast use group_ieee64;   // + - * / == < <= > >= `as` casts, x.sqrt(), x.mul_add(y, z), x.abs()
 Write `vopt_fneg(x)` for `-x` (Verus cannot verify unary minus on floats; it erases back to `-x`).
-f32 is not modelled.
+f32: `crate::vopt_ieee32` ({ieee32_file}) is the same model with every name suffixed `32`
+(`group_ieee32`, `fval32`, `same32`, `fadd32`, `U32()` = 2^-24, `lemma_mul_half32`, `vopt_fneg32`, ...),
+plus `group_ieee32_casts` for `f32 as f64` (exact) and `f64 as f32` (rounded).
 - Values: `fval(x)` is the exact real value of a finite float; `fin(x)`, `isnan(x)`, `isinf(x)`, `neg(x)`
   (sign bit). `rnd(r)` is round-to-nearest-even of a real. `U()` = 2^-53, `MAXF()` = largest float.
 - Exact contracts: `fadd/fsub/fmul/fdiv/fsqrt/ffma` are THE IEEE results; `same(a, b)` means identical
   bits or both NaN (Rust leaves NaN bits unspecified). Pin a float output with
       ensures same(r, fadd(fmul(a, b), c))
-  and prove each step with `lemma_fadd(x, y, o)` etc. (`o` is the computed value; they give
-  `same(o, fadd(x, y))`), `lemma_fadd_cong` to chain through NaN, `lemma_same_trans`.
+  With `broadcast use group_ieee64;` this proves automatically when the body computes the same
+  expression (nested expressions included). For a rewrite, call the rule's lemma, e.g.
+  `proof {{ lemma_mul_half(fadd(a, b)); }} (a + b) * 0.5`. Rules: `lemma_mul_half` (x*0.5 = x/2.0),
+  `lemma_mul_two` (x*2.0 = x+x), `lemma_mul_one`, `lemma_sub_neg` (x-y = x+(-y)), `lemma_add_neg_zero`,
+  `lemma_add_comm`, `lemma_mul_comm`, `lemma_same_trans`. Values: `lemma_fadd_val(x, y)` etc. give
+  `fval(fadd(x, y)) == rnd(fval(x) + fval(y))` when finite and in range; `lemma_rnd_err_add(x, y)`
+  bounds the rounding error.
 - Exact rewrites that ARE valid: reusing a computed value, `x * 2.0 <-> x + x`, `x / 2^k <-> x * 2^-k`,
   `x - y <-> x + (-y)`, `x * 1.0 -> x`, `x + (-0.0) -> x`, operand swaps (`a + b <-> b + a`), int
   sums below 2^53 converted once. Prove them from `res_add/res_mul/...` (section 3 of the file),
@@ -486,6 +493,7 @@ def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = ""
         std_specs_file=st.path(st.pkg_dir) / "src" / "vopt_std_specs.rs",
         atomic_file=st.path(st.pkg_dir) / "src" / "vopt_atomic.rs",
         ieee_file=st.path(st.pkg_dir) / "src" / "vopt_ieee64.rs",
+        ieee32_file=st.path(st.pkg_dir) / "src" / "vopt_ieee32.rs",
         float_tolerance_rule=FLOAT_TOL if getattr(st, "float_tolerance", False) else FLOAT_EXACT,
         guide=GUIDE,
         index=VSTD_INDEX,
