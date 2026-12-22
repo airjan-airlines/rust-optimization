@@ -433,6 +433,28 @@ plus `group_ieee32_casts` for `f32 as f64` (exact) and `f64 as f32` (rounded).
   `fval(fadd(x, y)) == rnd(fval(x) + fval(y))` when finite and in range; `lemma_rnd_err_add(x, y)`
   bounds the rounding error.
 - Slices / Vecs of floats: `same_seq(final(dst)@, E)` (`same` for every element).
+- `n as f64` for an integer n is exactly `ffrom_int(n as int)` (automatic with the group).
+- Iterator `.sum()` of floats is Rust's own definition, `fold(-0.0, |a, b| a + b)`:
+  `xs.iter().sum::<f64>()` gives `same(s, fsum_seq(xs@))`. Lemmas: `lemma_fsum_empty`,
+  `lemma_fsum_push(s, x)` (fsum_seq(s.push(x)) == fadd(fsum_seq(s), x)), `lemma_fsum_last`,
+  `lemma_fsum_same` (item-wise `same` sequences have equal sums). Through `.map(closure)`, give the
+  closure an ensures (allowed in the ORIGINAL: erased, only its type annotations remain, and they
+  are accepted when they are exactly the types rustc infers there):
+      let sum2 = src.iter().map(|&v: &f32| -> (r: f32) ensures same32(r, fmul32(v, v)) {{ v * v }}).sum::<f32>();
+  To relate the sum to `src@`, the items of the map are `IteratorSpec::remaining(&m)` (import
+  `vstd::std_specs::iter::IteratorSpec`); each has `IteratorSpec::produces(&m)[k]`, so the closure's
+  ensures holds for it; then `lemma_fsum_same32(remaining, src@.map_values(|v: f32| fmul32(v, v)))`.
+  If the original chains it in one expression, state the facts in `proof` blocks around it with
+  ghost lets (`let ghost before = src@;`), not by splitting the executable expression.
+- `for (d, s) in it: dst.iter_mut().zip(src.iter()) invariant ...` (the `it:` name is ghost): before
+  the loop `let ghost dfin = final(dst)@; let ghost a0 = alpha@;` (loop patterns can shadow names,
+  and `dst` cannot be mentioned while borrowed), `broadcast use vstd::std_specs::iter::group_iter_axioms;`,
+  and invariants like
+      forall|k: int| #![auto] 0 <= k < it.index() ==> same32(*final(it.seq()[k].0), <value written at k>),
+      forall|k: int| #![auto] 0 <= k < it.seq().len() ==> *final(it.seq()[k].0) == dfin[k] && *it.seq()[k].1 == src@[k],
+      it.seq().len() == vstd::math::min(d0.len() as int, src@.len() as int),
+  Verus CANNOT prove that elements a zip never reaches (beyond the shorter slice) keep their value;
+  a contract needs `requires` equal lengths for that (only if the frozen contract has them).
 - Library functions (`exp`, `ln`, `sin`, `tanh`, `powf`, `powi`, `floor`, `round`, ... ; not `hypot`,
   `copysign`) are BLACK BOXES: `x.exp()` gives `fexp(x)` (`fln`, `ftanh`, `fpowi(x, n)`, ...), and
   nothing is known about its value. So keep these calls on the same inputs as the original

@@ -42,7 +42,9 @@ docs) to understand how the function is used. Nothing you edit here is kept.
 The vocabulary is the IEEE 754 model in {model64} (f64) and {model32} (f32; the same names with a
 `32` suffix). Useful names: `fval(x)` exact real value of a finite float, `fin(x)`, `isnan(x)`,
 `rabs(r)` absolute value of a real, `U()` = 2^-53 unit roundoff, `MAXF()` largest finite float,
-`same(r, E)` bit-exact (fadd/fsub/fmul/fdiv/fsqrt/ffma are the exact IEEE results).
+`same(r, E)` bit-exact (fadd/fsub/fmul/fdiv/fsqrt/ffma are the exact IEEE results),
+`fsum_seq(xs)` what `xs.iter().sum()` returns (left to right, starting from -0.0),
+`ffrom_int(n)` what `n as f64` returns.
 
 Write a contract for each listed function that returns floats or writes floats through `&mut`
 (skip the others; their contracts are exact equalities written by the prover):
@@ -63,8 +65,18 @@ Write a contract for each listed function that returns floats or writes floats t
   A shape that often fits (a suggestion, not a requirement): when a computed intermediate (a sum)
   feeds code that should stay exact (a sqrt, a division), bound the intermediate and pin the rest:
       exists|s: f32| rabs32(fval32(s) - <exact sum>) <= <bound> && same_seq32(final(dst)@, <rest given s>)
+  Every output must be PINNED: each `&mut` slice, ALL of its elements (also those the function
+  leaves alone), and the return value. Accepted forms: `same(r, E)`, `same_seq(final(dst)@, E)`,
+  `rabs(fval(r) - E) <= B`, or `exists|s: f32| R && <pin given s>` where R is a bound or `same32(s, E)`,
+  a conjunction containing one, or `if C {{ R1 }} else {{ R2 }}` with each branch one (not `C ==> R`).
+  Provability: Verus cannot show that a `dst.iter_mut().zip(src)` loop leaves the elements past the
+  shorter slice unchanged; if callers always pass equal lengths, require that instead of describing
+  the tail (`requires src@.len() == dst@.len()`).
 - `helpers` (optional): `pub open spec fn` definitions your clauses use (e.g. a sum of |x_i|).
   Only spec code, using the model's names.
+
+BEFORE submitting, write your JSON to a file and run `{check_cmd} <file>`: it checks the JSON and
+that every output is pinned, by the exact rule the prover's checker uses. Fix it until it says OK.
 
 Answer by submitting ONLY this JSON (no prose around it):
 {{"contracts": [{{"fn": "<name>", "requires": ["..."], "ensures": ["..."]}}],
@@ -129,6 +141,33 @@ def _strip_harness(view: Path) -> None:
             p.write_text(s[:i].rstrip() + "\n")
 
 
+def pin_problems(spec: dict, root: Path) -> list[str]:
+    """Would region mode accept these contracts as pinning every output? (vlab pin-check over the
+    crate's sources; float bounds allowed, as they are for every frozen contract.)"""
+    import tempfile
+
+    from ..vlab import vlab
+
+    files = [p for p in Path(root).rglob("*.rs") if "target" not in p.parts and not p.name.startswith("vopt_")]
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(spec, f)
+    args = ["pin-check", "--spec", f.name, "--float-tolerance"]
+    for p in files:
+        args += ["--file", str(p)]
+    r = vlab(args)
+    return list(r.get("problems") or []) + ([r["error"]] if r.get("error") else [])
+
+
+def check_file(st: ws.State, path: Path) -> list[str]:
+    """`vopt bound-check`: the bound agent checks its answer before submitting."""
+    try:
+        spec = parse_spec(Path(path).read_text())
+    except (ValueError, json.JSONDecodeError) as e:
+        return [f"not a valid spec: {e}"]
+    view = Path(st.run_dir) / "bound-view"
+    return pin_problems(spec, (view if view.exists() else Path(st.repo)) / st.pkg_dir)
+
+
 def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
     """Ask an independent agent for the contracts of `fns` ([(name, owner)]; default: the target).
     It works in a throwaway copy of the ORIGINAL (no harness, no candidate)."""
@@ -140,17 +179,34 @@ def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps:
     src = view / st.pkg_dir / "src"
     fns = fns or [(st.target, None)]
     listed = ", ".join(f"`{(o + '::') if o else ''}{n}`" for n, o in fns) + f" (start looking in {st.file})"
+    from ..paths import ROOT
+
     task = BOUND_TASK.format(
         fns=listed, pkg=st.pkg, repo=view,
         model64=src / "vopt_ieee64.rs", model32=src / "vopt_ieee32.rs",
+        check_cmd=f"{ROOT}/python/.venv/bin/vopt bound-check {st.run_dir}",
     )
-    r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=1800, cmd_timeout_s=600,
-                  on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / "bound-agent.traj.json")
-    out = {"agent": {k: r.get(k) for k in ("exit_status", "steps", "seconds", "error")}, "model": model}
-    try:
-        out["spec"] = parse_spec(r.get("submission") or "")
-    except (ValueError, json.JSONDecodeError) as e:
-        out["error"] = f"the bound agent's answer is not a valid spec: {e}; answer: {(r.get('submission') or '')[:800]}"
+    out = {"model": model}
+    for attempt in range(2):
+        r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=1800, cmd_timeout_s=600,
+                      on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / f"bound-agent{'' if attempt == 0 else '-retry'}.traj.json")
+        out["agent" if attempt == 0 else "retry"] = {k: r.get(k) for k in ("exit_status", "steps", "seconds", "error")}
+        answer = r.get("submission") or ""
+        try:
+            spec = parse_spec(answer)
+        except (ValueError, json.JSONDecodeError) as e:
+            problems = [f"not a valid spec: {e}"]
+            spec = None
+        else:
+            problems = pin_problems(spec, view / st.pkg_dir)
+        if not problems:
+            out["spec"] = spec
+            out.pop("error", None)
+            return out
+        out["error"] = "the bound agent's contract was rejected: " + "; ".join(problems) + f"; answer: {answer[:800]}"
+        # one more try, told exactly what was wrong (a contract the checker rejects stops the whole run)
+        task = task + ("\n\nYOUR PREVIOUS ANSWER WAS REJECTED:\n" + "\n".join(problems) + "\nPrevious answer:\n" + answer[:4000]
+                       + "\nFix it (run the check command) and submit again.")
     return out
 
 

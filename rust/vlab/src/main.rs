@@ -67,6 +67,16 @@ enum Cmd {
     },
     /// Compare the functions of two Rust files token by token (whitespace/comments ignored).
     SameCode { #[arg(long)] a: PathBuf, #[arg(long)] b: PathBuf },
+    /// Would these contracts pin every output (the check region mode applies)? `--spec` is a
+    /// frozen-bound spec ({"contracts": [{"fn", "requires", "ensures"}]}); outputs come from each
+    /// fn's signature in `--file` (non-unit return = `r`, `&mut` params).
+    /// Every fn of the library in rustc's typed HIR, normalized (what the closure-annotation check compares).
+    TypedFns { #[arg(long)] dir: PathBuf, #[arg(long)] pkg: String, #[arg(long, default_value_t = 600)] timeout: u64 },
+    PinCheck {
+        #[arg(long = "file")] files: Vec<PathBuf>,
+        #[arg(long)] spec: PathBuf,
+        #[arg(long)] float_tolerance: bool,
+    },
     /// Crate mode: replace a function's body in a plain-Rust file with a candidate's body.
     CrateSplice {
         #[arg(long)] file: PathBuf,
@@ -233,6 +243,13 @@ fn main() {
                     m.insert(k.trim().to_string(), v.trim().to_string());
                 }
                 extract::extract(&read(&file)?, &name, &m)
+            }
+            Cmd::TypedFns { dir, pkg, timeout } => krate::typed_fns(&dir, &pkg, Duration::from_secs(timeout)).map(|m| json!(m))?,
+            Cmd::PinCheck { files, spec, float_tolerance } => {
+                crate::verus::FLOAT_TOLERANCE.store(float_tolerance, std::sync::atomic::Ordering::Relaxed);
+                let spec: Value = serde_json::from_str(&read(&spec)?).map_err(|e| format!("spec: {e}"))?;
+                let srcs: Vec<String> = files.iter().map(|f| read(f)).collect::<Result<_, _>>()?;
+                extract::pin_check(&srcs, &spec)
             }
             Cmd::SameCode { a, b } => match extract::same_code(&read(&a)?, &read(&b)?) {
                 Ok(()) => json!({ "ok": true }),

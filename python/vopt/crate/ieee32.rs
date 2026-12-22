@@ -25,6 +25,8 @@ use vstd::float::*;
 use vstd::std_specs::ops::{neg_ensures, add_ensures, sub_ensures, mul_ensures, div_ensures};
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::cmp::{eq_ensures, ne_ensures, lt_ensures, le_ensures, gt_ensures, ge_ensures};
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::SumSpec;
 
 verus! {
 
@@ -291,6 +293,26 @@ pub broadcast proof fn ax_to_u32_32(x: f32, n: u32) requires #[trigger] float_ca
 #[verifier::external_body]
 pub broadcast proof fn ax_to_usize32(x: f32, n: usize) requires #[trigger] float_cast_spec::<f32, usize>(x, n) ensures res_to_int32(x, n as int, 0, usize::MAX as int) {}
 
+/// `Iterator::sum` over f32 or &f32 items. Rust (core::iter::traits::accum, float_sum_product!)
+/// defines it as `iter.fold(-0.0, |a, b| a + b)`: left to right, starting from -0.0 (so the
+/// empty sum is -0.0, and a sum of -0.0s stays -0.0). It never panics and consumes every item.
+/// vstd specifies `sum` for integers only; these three rules give float sums that meaning.
+/// (`product` has no vstd hook yet, so `.product()` on floats is still not verifiable.)
+pub open spec fn fsum_seq32(s: Seq<f32>) -> f32 { s.fold_left(fneg32(0.0f32), |a: f32, b: f32| fadd32(a, b)) }
+
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_requires32(r: Seq<f32>, p: Seq<bool>) ensures #[trigger] <f32 as SumSpec<f32>>::sum_requires(r, p) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_consumes32() ensures #[trigger] <f32 as SumSpec<f32>>::sum_consumes_all() {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum32(r: Seq<f32>, o: f32) ensures #[trigger] <f32 as SumSpec<f32>>::sum_ensures(r, o) ==> same32(o, fsum_seq32(r)) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref_requires32(r: Seq<&f32>, p: Seq<bool>) ensures #[trigger] <f32 as SumSpec<&f32>>::sum_requires(r, p) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref_consumes32() ensures #[trigger] <f32 as SumSpec<&f32>>::sum_consumes_all() {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref32(r: Seq<&f32>, o: f32) ensures #[trigger] <f32 as SumSpec<&f32>>::sum_ensures(r, o) ==> same32(o, fsum_seq32(r.unref())) {}
+
 /// `-x` (Verus cannot verify unary minus on floats: vstd gives f32 no negation precondition).
 /// Write `vopt_fneg(x)`; erasure turns it back into `-x`.
 #[verifier::external_body]
@@ -301,7 +323,9 @@ pub broadcast group group_ieee32 {
     auto_add32, auto_sub32, auto_mul32, auto_div32, auto_sqrt32, auto_fma32, auto_neg32, auto_cnan32, auto_canon32,
     ax_eq32, ax_ne32, ax_lt32, ax_le32, ax_gt32, ax_ge32,
     ax_from_i64_32, ax_from_i32_32, ax_from_u64_32, ax_from_u32_32, ax_from_usize32,
+    auto_from_i64_32, auto_from_i32_32, auto_from_u64_32, auto_from_u32_32, auto_from_usize32,
     ax_to_i64_32, ax_to_i32_32, ax_to_u64_32, ax_to_u32_32, ax_to_usize32,
+    ax_sum_requires32, ax_sum_consumes32, ax_sum32, ax_sum_ref_requires32, ax_sum_ref_consumes32, ax_sum_ref32,
 }
 
 // ============================================================================ 4c. trusted: black-box library functions
@@ -1071,6 +1095,25 @@ pub broadcast proof fn auto_sqrt32(x: f32, o: f32) requires #[trigger] sqrt_ensu
 pub broadcast proof fn auto_fma32(a: f32, b: f32, c: f32, o: f32) requires #[trigger] fma_ensures32(a, b, c, o) ensures canon32(o) == ffma32(a, b, c) { ax_fma32(a, b, c, o); lemma_ffma32(a, b, c, o); }
 pub broadcast proof fn auto_neg32(x: f32, o: f32) requires #[trigger] neg_ensures::<f32>(x, o) ensures canon32(o) == fneg32(x) { ax_neg32(x, o); lemma_fneg32(x, o); }
 
+/// `n as f32` for an integer (|n| <= 2^64), as an exact spec function
+pub open spec fn ffrom_int32(n: int) -> f32 { choose|o: f32| res_from_int32(n, o) }
+pub proof fn lemma_ffrom_int32(n: int, o: f32)
+    requires res_from_int32(n, o), -0x1_0000_0000_0000_0000 <= n <= 0x1_0000_0000_0000_0000,
+    ensures o == ffrom_int32(n),
+{
+    let g = ffrom_int32(n);
+    assert(res_from_int32(n, g));
+    lemma_consts32();
+    if n >= 1 { lemma_rnd_int32(1); lemma_rnd_mono32(1 as real, n as real); }
+    if n <= -1 { lemma_rnd_int32(-1); lemma_rnd_mono32(n as real, -(1 as real)); }
+    lemma_val_eq32(o, g);
+}
+pub broadcast proof fn auto_from_i64_32(n: i64, o: f32) requires #[trigger] float_cast_spec::<i64, f32>(n, o) ensures o == ffrom_int32(n as int) { ax_from_i64_32(n, o); lemma_ffrom_int32(n as int, o); }
+pub broadcast proof fn auto_from_i32_32(n: i32, o: f32) requires #[trigger] float_cast_spec::<i32, f32>(n, o) ensures o == ffrom_int32(n as int) { ax_from_i32_32(n, o); lemma_ffrom_int32(n as int, o); }
+pub broadcast proof fn auto_from_u64_32(n: u64, o: f32) requires #[trigger] float_cast_spec::<u64, f32>(n, o) ensures o == ffrom_int32(n as int) { ax_from_u64_32(n, o); lemma_ffrom_int32(n as int, o); }
+pub broadcast proof fn auto_from_u32_32(n: u32, o: f32) requires #[trigger] float_cast_spec::<u32, f32>(n, o) ensures o == ffrom_int32(n as int) { ax_from_u32_32(n, o); lemma_ffrom_int32(n as int, o); }
+pub broadcast proof fn auto_from_usize32(n: usize, o: f32) requires #[trigger] float_cast_spec::<usize, f32>(n, o) ensures o == ffrom_int32(n as int) { ax_from_usize32(n, o); lemma_ffrom_int32(n as int, o); }
+
 // ---------------------------------------------------------------- values of the exact functions (finite, no overflow)
 // Use these to reason about intermediate results of nested expressions, e.g. `fadd(a, b)` in `(a + b) + c`.
 
@@ -1234,6 +1277,33 @@ pub proof fn lemma_rnd_err_add32(x: f32, y: f32)
         rabs32(rnd32(fval32(x) + fval32(y)) - (fval32(x) + fval32(y))) <= U32() * rabs32(fval32(x) + fval32(y)),
         rabs32(rnd32(fval32(x) + fval32(y)) - (fval32(x) + fval32(y))) <= UT32() * rabs32(fval32(x) + fval32(y)),
 { lemma_consts32(); lemma_rnd_err_sum32(x, y, fval32(x) + fval32(y)); }
+
+
+// ---------------------------------------------------------------- Iterator::sum
+
+/// the empty sum is -0.0; each item is added on the right
+pub proof fn lemma_fsum_empty32() ensures fsum_seq32(Seq::<f32>::empty()) == fneg32(0.0f32) {}
+pub proof fn lemma_fsum_push32(s: Seq<f32>, x: f32) ensures fsum_seq32(s.push(x)) == fadd32(fsum_seq32(s), x) {
+    assert(s.push(x).drop_last() =~= s);
+}
+/// the sum of a nonempty sequence adds its last item to the sum of the rest
+pub proof fn lemma_fsum_last32(s: Seq<f32>) requires s.len() > 0
+    ensures fsum_seq32(s) == fadd32(fsum_seq32(s.subrange(0, s.len() - 1)), s[s.len() - 1]) {
+    assert(s.drop_last() =~= s.subrange(0, s.len() - 1));
+}
+/// sums of item-wise equal sequences (up to NaN payload) are equal
+pub proof fn lemma_fsum_same32(a: Seq<f32>, b: Seq<f32>) requires same_seq32(a, b) ensures fsum_seq32(a) == fsum_seq32(b)
+    decreases a.len()
+{
+    if a.len() > 0 {
+        let (a0, b0) = (a.drop_last(), b.drop_last());
+        assert(same_seq32(a0, b0)) by {
+            assert forall|i: int| 0 <= i < a0.len() implies #[trigger] same32(a0[i], b0[i]) by { assert(same32(a[i], b[i])); }
+        }
+        lemma_fsum_same32(a0, b0);
+        assert(same32(a.last(), b.last()));
+    }
+}
 
 // ============================================================================ 6. f32 <-> f64 casts (trusted)
 

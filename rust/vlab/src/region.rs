@@ -1730,7 +1730,19 @@ impl B {
         assert!(!pins("exists|s: f32| rabs32(fval32(s) - s) <= B(src@) && same_seq32(final(dst)@, rest32(src@, alpha@, s))", "dst", &d), "E mentions the witness");
         assert!(!pins("exists|s: f32| rabs32(fval32(s) - E(x)) <= B(x) && same_seq32(final(dst)@, final(dst)@)", "dst", &d), "rest mentions the output");
         assert!(!pins("exists|s: f32| rabs32(fval32(s) - E(x)) <= B(x) || same_seq32(final(dst)@, rest32(s))", "dst", &d), "needs &&");
+        // a conditional restriction: bound for regular inputs, exact otherwise
+        let c = "exists|s: f32| (if reg(src@, n) { fin32(s) && !neg32(s) && rabs32(fval32(s) - sq(src@)) <= err(src@) && (sq(src@) == 0 as real ==> same32(s, 0.0f32)) } else { same32(s, ord(src@)) }) && same_seq32(final(dst)@, res(src@, s))";
+        assert!(pins(c, "dst", &d));
+        assert!(pins("exists|s: f32| (if a(x) { same32(s, e(x)) } else if b(x) { rabs32(fval32(s) - e(x)) <= k(x) } else { same32(s, f(x)) }) && same32(r, g(s))", "r", &outs));
+        assert!(!pins("exists|s: f32| (if reg(src@) { rabs32(fval32(s) - sq(src@)) <= err(src@) } else { fin32(s) }) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "else branch leaves s free");
+        assert!(!pins("exists|s: f32| (if reg(src@) { rabs32(fval32(s) - sq(src@)) <= err(src@) }) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "no else");
+        assert!(!pins("exists|s: f32| (reg(src@) ==> rabs32(fval32(s) - sq(src@)) <= err(src@)) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "implication leaves s free");
+        assert!(!pins("exists|s: f32| (if reg(final(dst)@) { same32(s, e(x)) } else { same32(s, f(x)) }) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "condition mentions the output");
+        assert!(!pins("exists|s: f32| fin32(s) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "fin alone leaves s free");
+        assert!(!pins("exists|s: f32| same32(s, e(x)) && same32(final(dst)@[0], s) && same_seq32(final(dst)@, res(src@, s))", "dst", &d), "side conjunct mentions the output");
+        assert!(!pins("exists|s: f32| same32(s, e(x)) && exists|t: f32| fin32(t) && same32(r, g(s, t))", "r", &outs), "t is free");
         FLOAT_TOLERANCE.store(false, Relaxed);
         assert!(!pins(w, "dst", &d), "bounds need --float-tolerance");
+        assert!(!pins(c, "dst", &d));
     }
 }

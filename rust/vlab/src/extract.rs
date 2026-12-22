@@ -374,6 +374,108 @@ fn near_inner<'a>(all: &'a [Found], path: &[String], callee: &str) -> Vec<&'a Fo
 }
 
 /// Token-level comparison of two extractions (whitespace and comments do not matter).
+/// Signatures of every fn and method in the file, with enclosing item names.
+#[derive(Default)]
+struct Sigs {
+    stack: Vec<String>,
+    found: Vec<(Vec<String>, syn::Signature)>,
+}
+impl<'a> Visit<'a> for Sigs {
+    fn visit_item_fn(&mut self, f: &'a ItemFn) {
+        self.stack.push(f.sig.ident.to_string());
+        self.found.push((self.stack.clone(), f.sig.clone()));
+        syn::visit::visit_item_fn(self, f);
+        self.stack.pop();
+    }
+    fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+        self.stack.push(f.sig.ident.to_string());
+        self.found.push((self.stack.clone(), f.sig.clone()));
+        syn::visit::visit_impl_item_fn(self, f);
+        self.stack.pop();
+    }
+    fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) {
+        let name = match &*i.self_ty {
+            Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        self.stack.push(name);
+        syn::visit::visit_item_impl(self, i);
+        self.stack.pop();
+    }
+    fn visit_item_mod(&mut self, m: &'a syn::ItemMod) {
+        self.stack.push(m.ident.to_string());
+        syn::visit::visit_item_mod(self, m);
+        self.stack.pop();
+    }
+}
+
+/// Outputs of a plain-Rust signature, named the way a contract names them: a non-unit return
+/// value is `r`; `&mut` parameters (and `&mut self`) by name.
+fn sig_outputs(sig: &syn::Signature) -> Vec<String> {
+    let mut out = vec![];
+    if let syn::ReturnType::Type(_, t) = &sig.output {
+        if !matches!(&**t, Type::Tuple(tt) if tt.elems.is_empty()) {
+            out.push("r".to_string());
+        }
+    }
+    for a in &sig.inputs {
+        match a {
+            syn::FnArg::Receiver(r) if r.reference.is_some() && r.mutability.is_some() => out.push("self".into()),
+            syn::FnArg::Typed(pt) => {
+                if let Type::Reference(r) = &*pt.ty {
+                    if r.mutability.is_some() {
+                        out.push(pt.pat.to_token_stream().to_string().replace(' ', "").trim_start_matches("mut").to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// For each contract of a frozen-bound spec: is every output of the fn pinned by an ensures
+/// clause, by the same rule region mode applies to the lifted original?
+pub fn pin_check(srcs: &[String], spec: &Value) -> Value {
+    let mut v = Sigs::default();
+    for src in srcs {
+        // files that do not parse as plain Rust (e.g. only verus! code) cannot hold the original fn
+        if let Ok(file) = syn::parse_file(src) {
+            v.stack.clear();
+            v.visit_file(&file);
+        }
+    }
+    let mut problems = vec![];
+    let mut report = vec![];
+    for c in spec.get("contracts").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
+        let name = c.get("fn").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let want: Vec<&str> = name.split("::").collect();
+        let hits: Vec<&(Vec<String>, syn::Signature)> =
+            v.found.iter().filter(|(p, _)| p.len() >= want.len() && p[p.len() - want.len()..].iter().zip(&want).all(|(a, b)| a == b)).collect();
+        let [(_, sig)] = hits.as_slice() else {
+            problems.push(format!("`{name}`: {} functions with this name in the file", hits.len()));
+            continue;
+        };
+        let outs = sig_outputs(sig);
+        let ens: Vec<String> = c.get("ensures").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let mut pinned = BTreeMap::new();
+        for o in &outs {
+            let by: Vec<&String> = ens.iter().filter(|e| crate::verus::pins(e, o, &outs)).collect();
+            if by.is_empty() {
+                problems.push(format!(
+                    "`{name}`: no ensures clause pins output `{o}`. Accepted forms (E, B, C free of outputs): `same({o}, E)`, `same_seq(final({o})@, E)`, \
+                     `rabs(fval({o}) - E) <= B`, or `exists|s: f32| R && <pin of {o} given s>` where R is `rabs32(fval32(s) - E) <= B`, `same32(s, E)`, \
+                     a conjunction containing one of these, or `if C {{ R1 }} else {{ R2 }}` with each branch such an R (an implication `C ==> R` leaves s free). \
+                     Every output needs its own clause; elements of a `&mut` slice the function does not write are outputs too."
+                ));
+            }
+            pinned.insert(o.clone(), by.len());
+        }
+        report.push(json!({ "fn": name, "outputs": outs, "pinnedBy": pinned }));
+    }
+    json!({ "ok": problems.is_empty(), "problems": problems, "contracts": report })
+}
+
 pub fn same_code(a: &str, b: &str) -> Result<(), String> {
     // both through the same printer, so formatting choices (`{ e }` vs `{ e; }`) do not count
     let norm = |s: &str| -> Result<syn::File, String> {

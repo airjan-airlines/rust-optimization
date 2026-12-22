@@ -404,6 +404,16 @@ def cmd_region_bound(a: argparse.Namespace) -> int:
     return 0 if r.get("ok") else 1
 
 
+def cmd_bound_check(a: argparse.Namespace) -> int:
+    """(used by the bound agent) check a contract spec before submitting it."""
+    from .crate.bounds import check_file
+    from .crate.ws import State
+
+    problems = check_file(State.load(Path(a.run_dir)), Path(a.spec))
+    print("OK: valid JSON, every output is pinned" if not problems else "REJECTED:\n- " + "\n- ".join(problems))
+    return 0 if not problems else 1
+
+
 def _subst(items: list[str]) -> dict[str, str]:
     out = {}
     for kv in items or []:
@@ -513,6 +523,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     rb = sub.add_parser("region-bound", help="(used by the region agent) ask the bound agent to freeze contracts for newly changed observable functions")
     rb.add_argument("run_dir")
     rb.set_defaults(func=cmd_region_bound)
+    bc = sub.add_parser("bound-check", help="(used by the bound agent) check a contract spec: valid JSON, every output pinned")
+    bc.add_argument("run_dir")
+    bc.add_argument("spec", help="JSON file with the proposed contracts")
+    bc.set_defaults(func=cmd_bound_check)
     ex = sub.add_parser("extract", help="copy a (generic, nested) function out of a real crate into a standalone crate")
     ex.add_argument("src", help="source file of the real crate")
     ex.add_argument("fn", help="function name, or a suffix of its enclosing names (inner::rms_row)")

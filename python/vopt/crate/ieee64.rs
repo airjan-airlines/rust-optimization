@@ -21,6 +21,8 @@ use vstd::float::*;
 use vstd::std_specs::ops::{neg_ensures, add_ensures, sub_ensures, mul_ensures, div_ensures};
 #[cfg(verus_keep_ghost)]
 use vstd::std_specs::cmp::{eq_ensures, ne_ensures, lt_ensures, le_ensures, gt_ensures, ge_ensures};
+#[cfg(verus_keep_ghost)]
+use vstd::std_specs::iter::SumSpec;
 
 verus! {
 
@@ -287,6 +289,26 @@ pub broadcast proof fn ax_to_u32(x: f64, n: u32) requires #[trigger] float_cast_
 #[verifier::external_body]
 pub broadcast proof fn ax_to_usize(x: f64, n: usize) requires #[trigger] float_cast_spec::<f64, usize>(x, n) ensures res_to_int(x, n as int, 0, usize::MAX as int) {}
 
+/// `Iterator::sum` over f64 or &f64 items. Rust (core::iter::traits::accum, float_sum_product!)
+/// defines it as `iter.fold(-0.0, |a, b| a + b)`: left to right, starting from -0.0 (so the
+/// empty sum is -0.0, and a sum of -0.0s stays -0.0). It never panics and consumes every item.
+/// vstd specifies `sum` for integers only; these three rules give float sums that meaning.
+/// (`product` has no vstd hook yet, so `.product()` on floats is still not verifiable.)
+pub open spec fn fsum_seq(s: Seq<f64>) -> f64 { s.fold_left(fneg(0.0f64), |a: f64, b: f64| fadd(a, b)) }
+
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_requires(r: Seq<f64>, p: Seq<bool>) ensures #[trigger] <f64 as SumSpec<f64>>::sum_requires(r, p) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_consumes() ensures #[trigger] <f64 as SumSpec<f64>>::sum_consumes_all() {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum(r: Seq<f64>, o: f64) ensures #[trigger] <f64 as SumSpec<f64>>::sum_ensures(r, o) ==> same(o, fsum_seq(r)) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref_requires(r: Seq<&f64>, p: Seq<bool>) ensures #[trigger] <f64 as SumSpec<&f64>>::sum_requires(r, p) {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref_consumes() ensures #[trigger] <f64 as SumSpec<&f64>>::sum_consumes_all() {}
+#[verifier::external_body]
+pub broadcast proof fn ax_sum_ref(r: Seq<&f64>, o: f64) ensures #[trigger] <f64 as SumSpec<&f64>>::sum_ensures(r, o) ==> same(o, fsum_seq(r.unref())) {}
+
 /// `-x` (Verus cannot verify unary minus on floats: vstd gives f64 no negation precondition).
 /// Write `vopt_fneg(x)`; erasure turns it back into `-x`.
 #[verifier::external_body]
@@ -297,7 +319,9 @@ pub broadcast group group_ieee64 {
     auto_add, auto_sub, auto_mul, auto_div, auto_sqrt, auto_fma, auto_neg, auto_cnan, auto_canon,
     ax_eq, ax_ne, ax_lt, ax_le, ax_gt, ax_ge,
     ax_from_i64, ax_from_i32, ax_from_u64, ax_from_u32, ax_from_usize,
+    auto_from_i64, auto_from_i32, auto_from_u64, auto_from_u32, auto_from_usize,
     ax_to_i64, ax_to_i32, ax_to_u64, ax_to_u32, ax_to_usize,
+    ax_sum_requires, ax_sum_consumes, ax_sum, ax_sum_ref_requires, ax_sum_ref_consumes, ax_sum_ref,
 }
 
 // ============================================================================ 4c. trusted: black-box library functions
@@ -1067,6 +1091,25 @@ pub broadcast proof fn auto_sqrt(x: f64, o: f64) requires #[trigger] sqrt_ensure
 pub broadcast proof fn auto_fma(a: f64, b: f64, c: f64, o: f64) requires #[trigger] fma_ensures(a, b, c, o) ensures canon(o) == ffma(a, b, c) { ax_fma(a, b, c, o); lemma_ffma(a, b, c, o); }
 pub broadcast proof fn auto_neg(x: f64, o: f64) requires #[trigger] neg_ensures::<f64>(x, o) ensures canon(o) == fneg(x) { ax_neg(x, o); lemma_fneg(x, o); }
 
+/// `n as f64` for an integer (|n| <= 2^64), as an exact spec function
+pub open spec fn ffrom_int(n: int) -> f64 { choose|o: f64| res_from_int(n, o) }
+pub proof fn lemma_ffrom_int(n: int, o: f64)
+    requires res_from_int(n, o), -0x1_0000_0000_0000_0000 <= n <= 0x1_0000_0000_0000_0000,
+    ensures o == ffrom_int(n),
+{
+    let g = ffrom_int(n);
+    assert(res_from_int(n, g));
+    lemma_consts();
+    if n >= 1 { lemma_rnd_int(1); lemma_rnd_mono(1 as real, n as real); }
+    if n <= -1 { lemma_rnd_int(-1); lemma_rnd_mono(n as real, -(1 as real)); }
+    lemma_val_eq(o, g);
+}
+pub broadcast proof fn auto_from_i64(n: i64, o: f64) requires #[trigger] float_cast_spec::<i64, f64>(n, o) ensures o == ffrom_int(n as int) { ax_from_i64(n, o); lemma_ffrom_int(n as int, o); }
+pub broadcast proof fn auto_from_i32(n: i32, o: f64) requires #[trigger] float_cast_spec::<i32, f64>(n, o) ensures o == ffrom_int(n as int) { ax_from_i32(n, o); lemma_ffrom_int(n as int, o); }
+pub broadcast proof fn auto_from_u64(n: u64, o: f64) requires #[trigger] float_cast_spec::<u64, f64>(n, o) ensures o == ffrom_int(n as int) { ax_from_u64(n, o); lemma_ffrom_int(n as int, o); }
+pub broadcast proof fn auto_from_u32(n: u32, o: f64) requires #[trigger] float_cast_spec::<u32, f64>(n, o) ensures o == ffrom_int(n as int) { ax_from_u32(n, o); lemma_ffrom_int(n as int, o); }
+pub broadcast proof fn auto_from_usize(n: usize, o: f64) requires #[trigger] float_cast_spec::<usize, f64>(n, o) ensures o == ffrom_int(n as int) { ax_from_usize(n, o); lemma_ffrom_int(n as int, o); }
+
 // ---------------------------------------------------------------- values of the exact functions (finite, no overflow)
 // Use these to reason about intermediate results of nested expressions, e.g. `fadd(a, b)` in `(a + b) + c`.
 
@@ -1230,5 +1273,32 @@ pub proof fn lemma_rnd_err_add(x: f64, y: f64)
         rabs(rnd(fval(x) + fval(y)) - (fval(x) + fval(y))) <= U() * rabs(fval(x) + fval(y)),
         rabs(rnd(fval(x) + fval(y)) - (fval(x) + fval(y))) <= UT() * rabs(fval(x) + fval(y)),
 { lemma_consts(); lemma_rnd_err_sum(x, y, fval(x) + fval(y)); }
+
+
+// ---------------------------------------------------------------- Iterator::sum
+
+/// the empty sum is -0.0; each item is added on the right
+pub proof fn lemma_fsum_empty() ensures fsum_seq(Seq::<f64>::empty()) == fneg(0.0f64) {}
+pub proof fn lemma_fsum_push(s: Seq<f64>, x: f64) ensures fsum_seq(s.push(x)) == fadd(fsum_seq(s), x) {
+    assert(s.push(x).drop_last() =~= s);
+}
+/// the sum of a nonempty sequence adds its last item to the sum of the rest
+pub proof fn lemma_fsum_last(s: Seq<f64>) requires s.len() > 0
+    ensures fsum_seq(s) == fadd(fsum_seq(s.subrange(0, s.len() - 1)), s[s.len() - 1]) {
+    assert(s.drop_last() =~= s.subrange(0, s.len() - 1));
+}
+/// sums of item-wise equal sequences (up to NaN payload) are equal
+pub proof fn lemma_fsum_same(a: Seq<f64>, b: Seq<f64>) requires same_seq(a, b) ensures fsum_seq(a) == fsum_seq(b)
+    decreases a.len()
+{
+    if a.len() > 0 {
+        let (a0, b0) = (a.drop_last(), b.drop_last());
+        assert(same_seq(a0, b0)) by {
+            assert forall|i: int| 0 <= i < a0.len() implies #[trigger] same(a0[i], b0[i]) by { assert(same(a[i], b[i])); }
+        }
+        lemma_fsum_same(a0, b0);
+        assert(same(a.last(), b.last()));
+    }
+}
 
 } // verus!

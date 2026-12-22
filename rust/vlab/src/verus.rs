@@ -291,9 +291,9 @@ fn pins_same(toks: &[TokenTree], o: &str, outs: &[String]) -> bool {
     ok_lhs.contains(&lhs) && !outs.iter().any(|x| mentions(rhs.clone(), x))
 }
 
-/// `exists|v: f32| rabs32(fval32(v) - E) <= B && C`: some float v is within B of E (E and B
-/// mention neither outputs nor v), and C pins the output `o` given v (C may itself be such a
-/// clause). For a reordered sum feeding unchanged code: the sum may move within the bound, the
+/// `exists|v: f32| R && C`: some float v satisfies R, which restricts v to a bound
+/// `rabs32(fval32(v) - E) <= B` or an exact value (see `constrains`; E and B mention neither
+/// outputs nor v), and C pins the output `o` given v (C may itself be such a clause). For a reordered sum feeding unchanged code: the sum may move within the bound, the
 /// rest is computed exactly as the original computes it from that sum.
 pub(crate) fn witness_bound(clause: &str, o: &str, outs: &[String]) -> bool {
     let Ok(ts) = clause.parse::<TokenStream>() else { return false };
@@ -312,18 +312,83 @@ pub(crate) fn witness_bound(clause: &str, o: &str, outs: &[String]) -> bool {
             body = g.stream().into_iter().collect();
         }
     }
-    // split at the first top-level `&&`
-    let Some(i) = (0..body.len().saturating_sub(1)).find(|&i| {
-        matches!((&body[i], &body[i + 1]), (TokenTree::Punct(a), TokenTree::Punct(b)) if a.as_char() == '&' && b.as_char() == '&' && a.spacing() == proc_macro2::Spacing::Joint)
-    }) else {
-        return false;
-    };
-    let first: TokenStream = body[..i].iter().cloned().collect();
-    let rest: TokenStream = body[i + 2..].iter().cloned().collect();
     let v = v.to_string();
     let mut outs_v = outs.to_vec();
     outs_v.push(v.clone());
-    float_bound(&first.to_string(), &v, &outs_v) && pins(&rest.to_string(), o, outs)
+    // the constraint on v: everything before the last top-level `&&` that is followed by a pin of o
+    let splits: Vec<usize> = (0..body.len().saturating_sub(1))
+        .filter(|&i| matches!((&body[i], &body[i + 1]), (TokenTree::Punct(a), TokenTree::Punct(b)) if a.as_char() == '&' && b.as_char() == '&' && a.spacing() == proc_macro2::Spacing::Joint))
+        .collect();
+    splits.iter().rev().any(|&k| {
+        let first: Vec<TokenTree> = body[..k].to_vec();
+        // a top-level quantifier's scope runs to the end of the clause: never split through it
+        if first.iter().any(|t| matches!(t, TokenTree::Ident(i) if i == "exists" || i == "forall" || i == "choose")) {
+            return false;
+        }
+        let rest: TokenStream = body[k + 2..].iter().cloned().collect();
+        constrains(&first, &v, &outs_v) && pins(&rest.to_string(), o, outs)
+    })
+}
+
+/// Does `t` restrict the witness v to a bound or an exact value, whatever else holds?
+/// * `rabs(fval(v) - E) <= B` or `same(v, E)` (E, B free of outputs and v);
+/// * `A && B && ..` where some conjunct restricts v and the others mention no outputs
+///   (they can only narrow v further: `fin32(v)`, `!neg32(v)`, ..);
+/// * `if C { A } else { B }` (also `else if`) where C mentions no outputs or v and every branch
+///   restricts v. (`C ==> A` does not: v would be free when C is false.)
+fn constrains(t: &[TokenTree], v: &str, outs_v: &[String]) -> bool {
+    let mut t = t.to_vec();
+    while let [TokenTree::Group(g)] = t.as_slice() {
+        if g.delimiter() != proc_macro2::Delimiter::Parenthesis {
+            break;
+        }
+        t = g.stream().into_iter().collect();
+    }
+    if t.is_empty() {
+        return false;
+    }
+    let ts: TokenStream = t.iter().cloned().collect();
+    let text = ts.to_string();
+    if float_bound(&text, v, outs_v) || pins_same(&t, v, outs_v) {
+        return true;
+    }
+    // if C { A } else { B }
+    if matches!(&t[0], TokenTree::Ident(i) if i == "if") {
+        let Some(bi) = t.iter().position(|x| matches!(x, TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace)) else { return false };
+        let cond: TokenStream = t[1..bi].iter().cloned().collect();
+        if cond.is_empty() || outs_v.iter().any(|x| mentions(cond.clone(), x)) {
+            return false;
+        }
+        let TokenTree::Group(a) = &t[bi] else { return false };
+        let a: Vec<TokenTree> = a.stream().into_iter().collect();
+        let after = &t[bi + 1..];
+        let b_ok = match after {
+            [TokenTree::Ident(e), TokenTree::Group(b)] if e == "else" && b.delimiter() == proc_macro2::Delimiter::Brace => {
+                constrains(&b.stream().into_iter().collect::<Vec<_>>(), v, outs_v)
+            }
+            [TokenTree::Ident(e), rest @ ..] if e == "else" && matches!(rest.first(), Some(TokenTree::Ident(i)) if i == "if") => constrains(rest, v, outs_v),
+            _ => false,
+        };
+        return b_ok && constrains(&a, v, outs_v);
+    }
+    // conjunction
+    let mut parts: Vec<Vec<TokenTree>> = vec![vec![]];
+    let mut i = 0;
+    while i < t.len() {
+        if i + 1 < t.len() && matches!((&t[i], &t[i + 1]), (TokenTree::Punct(a), TokenTree::Punct(b)) if a.as_char() == '&' && b.as_char() == '&' && a.spacing() == proc_macro2::Spacing::Joint) {
+            parts.push(vec![]);
+            i += 2;
+        } else {
+            parts.last_mut().unwrap().push(t[i].clone());
+            i += 1;
+        }
+    }
+    if parts.len() < 2 || parts.iter().any(|p| p.is_empty()) {
+        return false;
+    }
+    let outs: Vec<String> = outs_v.iter().filter(|x| *x != v).cloned().collect();
+    parts.iter().any(|p| constrains(p, v, outs_v))
+        && parts.iter().all(|p| !outs.iter().any(|x| mentions(p.iter().cloned().collect(), x)))
 }
 
 /// `rabs(fval(o) - E) <= B` with E, B free of outputs (f32: `rabs32`, `fval32`).

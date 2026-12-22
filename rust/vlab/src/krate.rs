@@ -370,12 +370,247 @@ pub fn snapshot(dir: &Path, pkg: &str, out: &Path, timeout: Duration) -> Value {
         Err(e) => json!({ "ok": false, "error": e }),
         Ok(f) => {
             let m = items_map(&f);
+            // the original's inferred types, for diffs that only add closure annotations
+            let typed = typed_fns(dir, pkg, timeout).ok();
+            if let Some(t) = &typed {
+                let _ = std::fs::write(typed_path(out), serde_json::to_string(t).unwrap_or_default());
+            }
             match serde_json::to_string(&m).map_err(|e| e.to_string()).and_then(|s| std::fs::write(out, s).map_err(|e| e.to_string())) {
-                Ok(()) => json!({ "ok": true, "items": m.len() }),
+                Ok(()) => json!({ "ok": true, "items": m.len(), "typed": typed.is_some() }),
                 Err(e) => json!({ "ok": false, "error": e }),
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ closure annotations
+
+/// Verus needs `|x: T| -> (r: U) ensures .. { .. }` to say what a closure returns. Erased, that
+/// leaves type annotations the original did not write (`|x: T| -> U { .. }`). They are allowed
+/// when they change nothing: the item is otherwise identical, AND rustc infers exactly the same
+/// type for every expression in the function as in the original (compared on rustc's typed HIR
+/// with closure headers removed). An annotation that changes inference (say a float literal
+/// that defaulted to f64 now being f32) changes some expression's type and is rejected.
+struct StripClosureAnnotations;
+impl VisitMut for StripClosureAnnotations {
+    fn visit_expr_closure_mut(&mut self, c: &mut syn::ExprClosure) {
+        c.output = syn::ReturnType::Default;
+        for p in c.inputs.iter_mut() {
+            if let syn::Pat::Type(pt) = p {
+                *p = (*pt.pat).clone();
+            }
+        }
+        syn::visit_mut::visit_expr_closure_mut(self, c);
+    }
+}
+
+/// The item text with closure annotations removed (None if it does not parse back).
+fn strip_closure_annotations(text: &str) -> Option<String> {
+    if let Ok(mut it) = syn::parse_str::<syn::Item>(text) {
+        StripClosureAnnotations.visit_item_mut(&mut it);
+        return Some(it.to_token_stream().to_string());
+    }
+    let mut it = syn::parse_str::<syn::ImplItem>(text).ok()?;
+    StripClosureAnnotations.visit_impl_item_mut(&mut it);
+    Some(it.to_token_stream().to_string())
+}
+
+fn typed_path(baseline: &Path) -> PathBuf {
+    baseline.with_extension("typed.json")
+}
+
+/// Every fn of the library in rustc's typed HIR (each expression followed by `as <its type>`),
+/// by name, in source order, normalized by `norm_typed`. Fns whose text cannot be normalized
+/// are recorded as "" (never equal to a real body).
+pub fn typed_fns(dir: &Path, pkg: &str, timeout: Duration) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let o = proc::run_env(
+        "cargo",
+        &["rustc", "-p", pkg, "--lib", "-q", "--profile", "check", "--", "-Zunpretty=hir,typed"],
+        dir,
+        timeout,
+        false,
+        &[("RUSTC_BOOTSTRAP", "1")],
+    );
+    if o.status != Some(0) {
+        return Err(format!("typed HIR failed:\n{}", tail(&o.stderr, 3000)));
+    }
+    Ok(split_typed_fns(&o.stdout))
+}
+
+fn split_typed_fns(text: &str) -> BTreeMap<String, Vec<String>> {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let t = lines[i].trim_start();
+        let name = fn_name(t);
+        if let Some(name) = name {
+            let ind = indent(lines[i]);
+            let mut j = i + 1;
+            while j < lines.len() {
+                let l = lines[j];
+                let lt = l.trim_start();
+                if !lt.is_empty() && indent(l) <= ind && !lt.starts_with('}') && !lt.starts_with(')') && !lt.starts_with(']') {
+                    break;
+                }
+                j += 1;
+            }
+            let body = lines[i..j].join("\n");
+            out.entry(name).or_default().push(norm_typed(&body).unwrap_or_default());
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `fn name(` at the start of a (trimmed) line, after optional qualifiers.
+fn fn_name(t: &str) -> Option<String> {
+    let mut t = t;
+    for q in ["pub(crate) ", "pub(super) ", "pub ", "default ", "const ", "async ", "unsafe ", "extern \"C\" ", "extern \"Rust\" "] {
+        if let Some(r) = t.strip_prefix(q) {
+            t = r;
+        }
+    }
+    let r = t.strip_prefix("fn ")?;
+    let n: String = r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+    let rest = &r[n.len()..];
+    (!n.is_empty() && (rest.starts_with('(') || rest.starts_with('<'))).then_some(n)
+}
+
+/// Collapse whitespace, drop source spans (`{closure@src/lib.rs:3:4: 3:9}` -> `{closure}`) and
+/// remove closure headers: parameter type ascriptions and `-> T`. Closures are found by their
+/// typed wrapper `(<closure> as {closure@..})`. None when a header does not parse.
+fn norm_typed(body: &str) -> Option<String> {
+    let mut s: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    // erased proof blocks and asserts leave empty block statements (the untyped check drops them too)
+    loop {
+        let t = s.replace(" ({ } as ());", "").replace(" ({ } as ())", "");
+        if t == s {
+            break;
+        }
+        s = t;
+    }
+    // headers first (they are found through the spans)
+    loop {
+        let Some(m) = s.find(" as {closure@") else { break };
+        // the matching `(` before the closure
+        let b = s.as_bytes();
+        let mut depth = 0i32;
+        let mut k = m;
+        let open = loop {
+            if k == 0 {
+                return None;
+            }
+            k -= 1;
+            match b[k] {
+                b')' | b']' | b'}' => depth += 1,
+                b'(' | b'[' | b'{' => {
+                    if depth == 0 {
+                        break k;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        };
+        let end_span = m + s[m..].find('}')?;
+        let clo = s[open + 1..m].trim_start().to_string();
+        let (mv, clo) = match clo.strip_prefix("move ") {
+            Some(r) => ("move ", r.to_string()),
+            None => ("", clo),
+        };
+        let clo = clo.strip_prefix('|')?;
+        let pe = clo.find('|')?;
+        let params = strip_param_types(&clo[..pe])?;
+        let mut rest = clo[pe + 1..].trim_start();
+        if let Some(r) = rest.strip_prefix("->") {
+            rest = skip_type(r.trim_start())?;
+        }
+        let new = format!("({mv}|{params}| {} as {{closure}}", rest.trim());
+        s = format!("{}{}{}", &s[..open], new, &s[end_span + 1..]);
+    }
+    // remaining spans (in types such as `Map<Iter<f32>, {closure@..}>`)
+    let mut out = String::new();
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find("@") {
+        let (a, b) = rest.split_at(i);
+        if a.ends_with("{closure") || a.ends_with("{coroutine") || a.ends_with("{async block") || a.ends_with("{async closure") {
+            out.push_str(a);
+            let close = b.find('}')?;
+            rest = &b[close..];
+        } else {
+            out.push_str(a);
+            out.push('@');
+            rest = &b[1..];
+        }
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// `a: T, &b: &U` -> `a, &b` (top-level `:` only; `::` in paths is kept).
+fn strip_param_types(p: &str) -> Option<String> {
+    let mut parts = vec![];
+    let mut depth = 0i32;
+    let mut cur = String::new();
+    for c in p.chars() {
+        match c {
+            '(' | '[' | '{' | '<' => depth += 1,
+            ')' | ']' | '}' | '>' => depth -= 1,
+            _ => {}
+        }
+        if c == ',' && depth == 0 {
+            parts.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur);
+    }
+    let mut out = vec![];
+    for part in parts {
+        let b = part.as_bytes();
+        let mut depth = 0i32;
+        let mut cut = part.len();
+        for (i, &c) in b.iter().enumerate() {
+            match c {
+                b'(' | b'[' | b'{' | b'<' => depth += 1,
+                b')' | b']' | b'}' | b'>' => depth -= 1,
+                b':' if depth == 0 => {
+                    let dbl = (i + 1 < b.len() && b[i + 1] == b':') || (i > 0 && b[i - 1] == b':');
+                    if !dbl {
+                        cut = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(part[..cut].trim().to_string());
+    }
+    Some(out.join(", "))
+}
+
+/// Skip a type at the start of `s`; the closure body follows at the first top-level ` (` or ` {`.
+fn skip_type(s: &str) -> Option<&str> {
+    let b = s.as_bytes();
+    let mut depth = 0i32;
+    for i in 0..b.len() {
+        match b[i] {
+            b'(' | b'[' | b'<' => depth += 1,
+            b')' | b']' | b'>' => depth -= 1,
+            b' ' if depth == 0 && i + 1 < b.len() && (b[i + 1] == b'(' || b[i + 1] == b'{') => return Some(&s[i + 1..]),
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
+    }
+    None
 }
 
 /// Is `key` an added item the candidate may introduce? Its last path segment's name must
@@ -398,9 +633,49 @@ pub fn diff(dir: &Path, pkg: &str, baseline: &Path, allow_prefix: &[String], tim
     };
     let mut diffs = vec![];
     let mut added = vec![];
+    // items that differ only by closure annotations: allowed if rustc infers the same types
+    let annot_only: Vec<&String> = base
+        .iter()
+        .filter(|(k, v)| matches!(now.get(*k), Some(n) if n != *v && strip_closure_annotations(n).is_some() && strip_closure_annotations(n) == strip_closure_annotations(v)))
+        .map(|(k, _)| k)
+        .collect();
+    let mut typed_ok: Vec<&String> = vec![];
+    let mut typed_why: BTreeMap<&String, String> = BTreeMap::new();
+    if !annot_only.is_empty() {
+        let base_typed: Option<BTreeMap<String, Vec<String>>> =
+            std::fs::read_to_string(typed_path(baseline)).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let now_typed = typed_fns(dir, pkg, timeout);
+        for k in &annot_only {
+            let name = k.rsplit(' ').next().unwrap_or("").to_string();
+            let why = match (&base_typed, &now_typed) {
+                (None, _) => Some("the baseline has no typed snapshot of the original, so closure annotations cannot be checked".to_string()),
+                (_, Err(e)) => Some(e.clone()),
+                (Some(b), Ok(n)) => {
+                    let (bv, nv) = (b.get(&name), n.get(&name));
+                    if bv.is_some() && bv == nv && bv.map(|v| v.iter().all(|x| !x.is_empty())).unwrap_or(false) {
+                        None
+                    } else {
+                        Some("the added closure annotations change a type rustc infers (or could not be compared); write exactly the types the original infers".to_string())
+                    }
+                }
+            };
+            match why {
+                None => typed_ok.push(k),
+                Some(w) => {
+                    typed_why.insert(k, w);
+                }
+            }
+        }
+    }
     for (k, v) in &base {
         match now.get(k) {
             None => diffs.push(json!({ "item": k, "kind": "missing", "msg": format!("`{k}` is missing after erasing ghost code") })),
+            Some(n) if n != v && typed_ok.contains(&k) => {}
+            Some(n) if n != v && typed_why.contains_key(k) => diffs.push(json!({
+                "item": k,
+                "kind": "changed",
+                "msg": format!("`{k}`: only closure annotations were added, but {}.\n  before: {}\n  after:  {}", typed_why[k], clip(v, 700), clip(n, 700)),
+            })),
             Some(n) if n != v => diffs.push(json!({
                 "item": k,
                 "kind": "changed",
@@ -903,4 +1178,45 @@ pub fn spec(file: &Path, target: &str, candidate: Option<&str>, allow_requires: 
         }
     }
     json!({ "ok": problems.is_empty(), "problems": problems, "target": ts, "candidate": cand_spec, "conditional": !ts.requires.is_empty() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closure_annotations_stripped() {
+        let a = strip_closure_annotations("fn f(s: &[f32]) -> f32 { s.iter().map(|&v: &f32| -> f32 { v * v }).sum::<f32>() }").unwrap();
+        let b = strip_closure_annotations("fn f(s: &[f32]) -> f32 { s.iter().map(|&v| { v * v }).sum::<f32>() }").unwrap();
+        assert_eq!(a, b);
+        // a real change is still a change
+        let c = strip_closure_annotations("fn f(s: &[f32]) -> f32 { s.iter().map(|&v| { v + v }).sum::<f32>() }").unwrap();
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn typed_hir_normalized() {
+        let orig = "fn f(s: &'_ [f32]) -> f32 ({ ((s as &[f32]).iter().map((|&v| ({ ((v as f32) * (v as f32) as f32) } as f32) as {closure@src/lib.rs:3:9: 3:14})) as Map<Iter<'_, f32>, {closure@src/lib.rs:3:9: 3:14}>).sum::<f32>() } as f32)";
+        let ann = "fn f(s: &'_ [f32]) -> f32 ({ ((s as &[f32]).iter().map((|&v: &'_ f32| -> f32\n ({ ((v as f32) * (v as f32) as f32) } as f32) as {closure@src/lib.rs:3:9: 3:40})) as Map<Iter<'_, f32>, {closure@src/lib.rs:3:9: 3:40}>).sum::<f32>() } as f32)";
+        assert_eq!(norm_typed(orig), norm_typed(ann));
+        assert!(norm_typed(orig).unwrap().contains("{closure}"));
+        // same code, a different inferred type
+        let f64v = orig.replace("as f32) * (v as f32) as f32", "as f64) * (v as f64) as f64");
+        assert_ne!(norm_typed(orig), norm_typed(&f64v));
+        // tuple return types and `move`
+        let t = "fn g() ({ let c = (move |a: u8, (b, c): (u8, u8)| -> (u8, u8) ((a as u8, b as u8) as (u8, u8)) as {closure@x.rs:1:1: 1:2}); } as ())";
+        let u = "fn g() ({ let c = (move |a, (b, c)| ((a as u8, b as u8) as (u8, u8)) as {closure@x.rs:1:1: 1:9}); } as ())";
+        assert_eq!(norm_typed(t), norm_typed(u));
+        // erased proof blocks
+        assert_eq!(norm_typed("fn h() ({ let a = (1 as u8); ({ } as ()) let b = (a as u8); ({ } as ()); } as ())"), norm_typed("fn h() ({ let a = (1 as u8); let b = (a as u8); } as ())"));
+    }
+
+    #[test]
+    fn typed_fns_split() {
+        let text = "mod m {\n    fn a(x: u8) -> u8 ({ (x as u8) } as u8)\n    fn b() ({\n        ()\n    } as ())\n}\nfn a() ({ } as ())\n";
+        let m = split_typed_fns(text);
+        assert_eq!(m["a"].len(), 2);
+        assert_eq!(m["b"].len(), 1);
+        assert!(m["b"][0].contains("()"));
+    }
 }
