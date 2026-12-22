@@ -41,6 +41,25 @@ says only "it is a NaN", and `same(a, b)` treats any two NaNs as equal.
    B too. Each accepted bound is listed in the result for a human to review, and the output
    comparison tolerates differences only for outputs that have such a bound.
 
+### Who chooses the bound
+
+By default the agent that optimizes also writes the bound it proves, so it could pick a loose
+one. Two modes fix the contract **before** that agent starts:
+- `--bound-agent` (model: `--bound-model`, default `--model`): an independent agent with its own
+  context reads a throwaway copy of the original crate and writes the contract as JSON: the input
+  domain (`requires`), the bound (`ensures`), helper spec fns, and a rationale.
+- `--float-bound-file spec.json`: a human writes the same JSON.
+
+The contract is stored in the run before the prover starts. The `frozen-bounds` lift stage then
+rejects a lifted original unless it has exactly the frozen `requires`, every frozen `ensures`
+clause and the helpers verbatim. It also rejects code that defines or imports another item with a
+name the contract uses (a local `fn U()` would quietly redefine the unit roundoff). The existing
+boundary check keeps the candidate's contract identical to the original's. If the original cannot
+be proved within the bound, the target fails; the prover cannot ask for a looser one. Tested
+without the LLM (`python/tests/test_bounds.py`, plus a fixture run): a looser bound, an extra
+precondition, a redefined `U()`, an edited helper and a candidate that loosens its own copy are
+all rejected, and the honest lift plus `a + (b + c)` passes.
+
 ## Results
 
 Benchmarks (`./run.sh`; each verifies in about 2 s including the library):

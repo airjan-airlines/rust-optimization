@@ -27,7 +27,7 @@ from typing import Optional
 
 from ..paths import ROOT
 from ..vlab import run_process, vlab
-from . import ws
+from . import bounds, ws
 
 REGION_FILE = "region.json"
 
@@ -288,7 +288,15 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
         if getattr(st, "float_tolerance", False):
             args.append("--float-tolerance")
         r = vlab(args)
-        return {"ok": r.get("ok", False), "detail": "\n".join(r.get("problems", [])), "blackBoxes": r.get("blackBoxes", []), "conditional": r.get("conditional"), "floatBounds": r.get("floatBounds", [])}
+        return {"ok": r.get("ok", False), "detail": "\n".join(r.get("problems", [])), "blackBoxes": r.get("blackBoxes", []), "conditional": r.get("conditional"), "floatBounds": r.get("floatBounds", []), "contracts": r.get("contracts", [])}
+
+    def frozen_bounds():
+        fb = d.get("frozenBounds") or {}
+        if not fb.get("spec", {}).get("contracts"):
+            return {"ok": True, "detail": "no frozen bounds"}
+        lifted = next((x.get("contracts", []) for x in out if x["stage"] == "contracts"), [])
+        problems = bounds.check(st, fb["spec"], lifted)
+        return {"ok": not problems, "detail": "\n".join(problems) or f"carries the contract frozen by the {fb.get('source', '?')}"}
 
     def verus():
         r = ws.verify(st, on_log=on_log, stop=stop)
@@ -305,10 +313,11 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
             bad += [str(p) for p in hits if p.read_bytes() != ref.read_bytes()]
         return {"ok": not bad, "detail": f"the reviewed trusted files must not change: {bad}" if bad else ""}
 
-    for name, fn in [("erasure", erasure), ("std-specs", std_specs), ("contracts", contracts), ("verus", verus), ("harness", harness)]:
+    steps = [("erasure", erasure), ("std-specs", std_specs), ("contracts", contracts), ("frozen-bounds", frozen_bounds), ("verus", verus), ("harness", harness)]
+    for name, fn in steps:
         if not add(name, fn):
             break
-    if all(x["ok"] for x in out) and len(out) == 5:
+    if all(x["ok"] for x in out) and len(out) == len(steps):
         freeze(st)
     return out
 
@@ -597,6 +606,12 @@ def make_run():
             st.save()
             append_harness(st)
             self.emit("target_started", target=st.target, file=st.file, why=t.get("why_hot"), idea=t.get("idea"))
+            if self.opts.get("boundAgent") or self.opts.get("boundFile"):
+                fb = self._freeze_bounds(st)
+                if fb.get("error"):
+                    res = {"target": st.target, "file": st.file, "lifted": False, "accepted": False, "reason": fb["error"]}
+                    self.emit("target_finished", **res)
+                    return res
             check_cmd = f"{ROOT}/python/.venv/bin/vopt region-check {st.run_dir}"
             task = __import__("vopt.crate.prompts", fromlist=["region_task"]).region_task(st, check_cmd, str(cand_dir(st)), harness_file(st), t.get("idea", ""))
             self.emit("agent_started", role="region", target=st.target, file=st.file)
@@ -641,6 +656,7 @@ def make_run():
                     "ieeeModel": uses_ieee_model(st),
                     "floatBounds": next((x.get("floatBounds", []) for x in lift.get("stages", []) if x.get("stage") == "contracts"), []),
                     "trustedSpecs": _std_specs_used(st),
+                    "frozenBounds": _frozen_summary(st),
                 }
             )
             if not opt["ok"]:
@@ -672,7 +688,39 @@ def make_run():
             self.emit("target_finished", **{k: v for k, v in res.items() if k != "patch"}, patchLines=len((res.get("patch") or "").splitlines()))
             return res
 
+        def _freeze_bounds(self, st: ws.State) -> dict:
+            """Fix the float contract before the prover starts (independent agent or a human's file)."""
+            d = info(st)
+            if self.opts.get("boundFile"):
+                fb = {"source": "user (bound file)", "spec": bounds.load_file(Path(self.opts["boundFile"]))}
+            else:
+                model = self.opts.get("boundModel") or self.opts["model"]
+                self.emit("agent_started", role="bound", target=st.target, file=st.file, model=model)
+                r = self.stage("bound-agent", lambda: {"ok": True, **bounds.run_bound_agent(
+                    st, model, steps=self.opts.get("boundSteps", 30), effort=self.opts.get("regionEffort", "high"),
+                    on_step=lambda e: self.emit("agent_step", role="bound", target=st.target, **e), stop=self.stop)}, target=st.target)
+                if r.get("error") or "spec" not in r:
+                    return {"error": r.get("error") or "the bound agent gave no spec"}
+                fb = {"source": f"independent bound agent ({model})", "spec": r["spec"]}
+            fb["frozenAt"] = time.time()
+            d["frozenBounds"] = fb
+            save_info(st, d)
+            if fb["spec"]["contracts"]:
+                # the frozen contract may be an error bound with a domain: those are part of what was frozen
+                st.float_tolerance = True
+                st.allow_requires = st.allow_requires or any(c["requires"] for c in fb["spec"]["contracts"])
+                st.save()
+            self.emit("bounds_frozen", target=st.target, source=fb["source"], contracts=fb["spec"]["contracts"], helpers=fb["spec"].get("helpers", ""), rationale=fb["spec"].get("rationale", ""))
+            return fb
+
     return RegionRun
+
+
+def _frozen_summary(st: ws.State) -> Optional[dict]:
+    fb = info(st).get("frozenBounds")
+    if not fb or not fb.get("spec", {}).get("contracts"):
+        return None
+    return {"source": fb["source"], "contracts": fb["spec"]["contracts"], "rationale": fb["spec"].get("rationale", "")}
 
 
 def _all(stages: list[dict]) -> dict:

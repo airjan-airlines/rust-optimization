@@ -1,0 +1,199 @@
+"""Frozen float bounds: an independent party fixes the error-bound contract BEFORE the prover runs.
+
+Without this mode the region agent writes the float contracts it later proves, so it could pick
+a loose bound that makes its own optimization easy. Here the contract (requires, ensures, helper
+spec fns) comes from either
+- an independent bound agent: a separate LLM run with its own context, working in a throwaway
+  copy of the ORIGINAL crate (it never sees the prover's work), or
+- a human (`--float-bound-file spec.json`).
+It is stored in the run before the prover starts, and the orchestrator checks that the proved
+original carries exactly that contract. The candidate must keep the original's contracts (the
+existing boundary check), so the bound cannot change after it was chosen.
+
+Spec format (JSON):
+    {"contracts": [{"fn": "sum3", "requires": ["..."], "ensures": ["..."]}],
+     "helpers": "pub open spec fn ... { ... }",      // optional, pasted verbatim by the prover
+     "rationale": "why this bound"}
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Optional
+
+from . import ws
+
+MODEL_FILES = ("vopt_ieee64.rs", "vopt_ieee32.rs")
+
+BOUND_TASK = """You choose the CORRECTNESS CONTRACT for a float function, before anyone optimizes it.
+
+Another agent (the prover) will later rewrite function `{target}` in {file} of package `{pkg}`
+for speed and must PROVE, with Verus, that both the original and its rewrite satisfy the contract
+you write. It cannot change your contract. You are independent of it: pick the contract a careful
+user of this code would want, not one that is convenient for optimizing.
+
+You work in a throwaway copy of the ORIGINAL crate: {repo}. Read the code (and its callers, tests,
+docs) to understand how the function is used. Nothing you edit here is kept.
+
+The vocabulary is the IEEE 754 model in {model64} (f64) and {model32} (f32; the same names with a
+`32` suffix). Useful names: `fval(x)` exact real value of a finite float, `fin(x)`, `isnan(x)`,
+`rabs(r)` absolute value of a real, `U()` = 2^-53 unit roundoff, `MAXF()` largest finite float,
+`same(r, E)` bit-exact (fadd/fsub/fmul/fdiv/fsqrt/ffma are the exact IEEE results).
+
+Write, for each float-returning function that callers outside see (usually just `{target}`):
+- `requires`: the input domain (e.g. all inputs finite and small enough not to overflow:
+  `fin(a)`, `rabs(fval(a)) <= MAXF() / (8 as real)`). Keep it as wide as callers need; every clause
+  is reported as an assumption on callers. Use [] if no precondition is needed.
+- `ensures`: what the result must satisfy. Either bit-exact, `same(r, <IEEE expression>)` (then
+  only rewrites that keep every bit are allowed), or an error bound
+  `rabs(fval(r) - <exact real result>) <= <bound>`, which allows reordering, several accumulators
+  and FMA. The ORIGINAL code must satisfy it too, so use a standard error analysis: n-1 rounded
+  additions give about (n-1)*U()*sum|x_i|; a product adds U()*|product|. Pick a bound that the
+  original meets with a little room, and that is still useful to callers. Name the output the
+  way the function's signature will (`r` for the return value). Use real literals like
+  `(2 as real)`.
+- `helpers` (optional): `pub open spec fn` definitions your clauses use (e.g. a sum of |x_i|).
+  Only spec code, using the model's names.
+
+Answer by submitting ONLY this JSON (no prose around it):
+{{"contracts": [{{"fn": "{target}", "requires": ["..."], "ensures": ["..."]}}],
+  "helpers": "...", "rationale": "one paragraph: domain, bound, and why"}}
+If `{target}` returns no floats, submit {{"contracts": [], "rationale": "no float outputs"}}.
+"""
+
+
+def norm(s: str) -> str:
+    return re.sub(r"\s+", "", s)
+
+
+def parse_spec(text: str) -> dict:
+    """The JSON object in an agent's submission (tolerates a ```json fence or prose around it)."""
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
+    if m:
+        t = m.group(1)
+    else:
+        i, j = t.find("{"), t.rfind("}")
+        if i < 0 or j < i:
+            raise ValueError("no JSON object in the bound agent's answer")
+        t = t[i : j + 1]
+    spec = json.loads(t)
+    return validate(spec)
+
+
+def validate(spec: dict) -> dict:
+    if not isinstance(spec, dict) or not isinstance(spec.get("contracts"), list):
+        raise ValueError("spec must be an object with a `contracts` list")
+    for c in spec["contracts"]:
+        if not isinstance(c, dict) or not isinstance(c.get("fn"), str):
+            raise ValueError("each contract needs a `fn` name")
+        for k in ("requires", "ensures"):
+            c.setdefault(k, [])
+            if not isinstance(c[k], list) or not all(isinstance(x, str) and x.strip() for x in c[k]):
+                raise ValueError(f"`{c['fn']}`.{k} must be a list of non-empty strings")
+        if not c["ensures"]:
+            raise ValueError(f"`{c['fn']}` has no ensures clause")
+    if not isinstance(spec.get("helpers", ""), str):
+        raise ValueError("`helpers` must be a string of Verus code")
+    spec.setdefault("helpers", "")
+    spec.setdefault("rationale", "")
+    return spec
+
+
+def run_bound_agent(st: ws.State, model: str, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
+    """Ask an independent agent for the contract. It works in a throwaway copy of the original."""
+    from .agent import run_agent
+
+    view = Path(st.run_dir) / "bound-view"
+    subprocess.run(["rsync", "-a", "--delete", "--exclude", "target", f"{st.repo}/", f"{view}/"], check=True)
+    src = view / st.pkg_dir / "src"
+    task = BOUND_TASK.format(
+        target=st.target, file=st.file, pkg=st.pkg, repo=view,
+        model64=src / "vopt_ieee64.rs", model32=src / "vopt_ieee32.rs",
+    )
+    r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=1800, cmd_timeout_s=600,
+                  on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / "bound-agent.traj.json")
+    out = {"agent": {k: r.get(k) for k in ("exit_status", "steps", "seconds", "error")}, "model": model}
+    try:
+        out["spec"] = parse_spec(r.get("submission") or "")
+    except (ValueError, json.JSONDecodeError) as e:
+        out["error"] = f"the bound agent's answer is not a valid spec: {e}; answer: {(r.get('submission') or '')[:800]}"
+    return out
+
+
+def load_file(path: Path) -> dict:
+    return validate(json.loads(Path(path).read_text()))
+
+
+def _model_names(st: ws.State) -> set[str]:
+    names: set[str] = set()
+    for f in MODEL_FILES:
+        p = Path(ws.__file__).with_name(f.replace("vopt_", ""))
+        if p.exists():
+            names |= set(re.findall(r"\b(?:fn|const)\s+([A-Za-z_]\w*)", p.read_text()))
+    return names
+
+
+def _helper_names(spec: dict) -> set[str]:
+    return set(re.findall(r"\bfn\s+([A-Za-z_]\w*)", spec.get("helpers", "")))
+
+
+def check(st: ws.State, spec: dict, lifted_contracts: list[dict], repo: Optional[Path] = None) -> list[str]:
+    """Problems if the lifted ORIGINAL does not carry exactly the frozen contract."""
+    repo = Path(repo or st.repo)
+    problems: list[str] = []
+    by_fn = {c["fn"]: c.get("spec", {}) for c in lifted_contracts}
+    for c in spec["contracts"]:
+        fn = c["fn"]
+        sp = by_fn.get(fn) or by_fn.get(fn.rsplit("::", 1)[-1])
+        if sp is None:
+            problems.append(f"`{fn}` has a frozen contract, so it must be a lifted entry function")
+            continue
+        have_req = {norm(x) for x in sp.get("requires", [])}
+        want_req = {norm(x) for x in c["requires"]}
+        if have_req != want_req:
+            extra = [x for x in sp.get("requires", []) if norm(x) not in want_req]
+            missing = [x for x in c["requires"] if norm(x) not in have_req]
+            problems.append(f"`{fn}`: requires must be exactly the frozen ones" + (f"; added: {extra}" if extra else "") + (f"; missing: {missing}" if missing else ""))
+        have_ens = {norm(x) for x in sp.get("ensures", [])}
+        for e in c["ensures"]:
+            if norm(e) not in have_ens:
+                problems.append(f"`{fn}`: frozen ensures clause missing or changed: `{e}`")
+    texts = {p: p.read_text(errors="ignore") for p in (repo / st.pkg_dir).rglob("*.rs")
+             if "target" not in p.parts and p.name not in MODEL_FILES and p.name not in ws.TRUSTED}
+    if spec.get("helpers", "").strip():
+        target_text = norm((repo / st.file).read_text(errors="ignore")) if (repo / st.file).exists() else ""
+        if norm(spec["helpers"]) not in target_text:
+            problems.append(f"the frozen helper spec fns must appear verbatim in {st.file} (inside its `verus!` block)")
+    # nothing may redefine a name the frozen contract relies on (a local `fn U()` would shadow the model's)
+    used = set()
+    for c in spec["contracts"]:
+        for x in c["requires"] + c["ensures"]:
+            used |= set(re.findall(r"[A-Za-z_]\w*", x))
+    used |= set(re.findall(r"[A-Za-z_]\w*", spec.get("helpers", "")))
+    helpers = _helper_names(spec)
+    guarded = (used & _model_names(st)) | helpers
+    for name in sorted(guarded):
+        defs = sum(len(re.findall(rf"\b(?:fn|const|static)\s+{name}\b", t)) for t in texts.values())
+        renames = sum(len(re.findall(rf"\bas\s+{name}\b", t)) for t in texts.values())
+        allowed = 1 if name in helpers else 0
+        if defs > allowed or renames:
+            problems.append(f"`{name}` is used by the frozen contract, so the crate must not (re)define or import another `{name}`")
+    return problems
+
+
+def describe(spec: dict) -> str:
+    """Text for the prover's task."""
+    lines = []
+    for c in spec["contracts"]:
+        lines.append(f"  fn `{c['fn']}`:")
+        lines.append("    requires" + ("" if c["requires"] else " (none)"))
+        lines += [f"        {x}," for x in c["requires"]]
+        lines.append("    ensures")
+        lines += [f"        {x}," for x in c["ensures"]]
+    if spec.get("helpers", "").strip():
+        lines.append("  helper spec fns (paste VERBATIM inside the `verus!` block of the target's file):")
+        lines += ["    " + l for l in spec["helpers"].strip().splitlines()]
+    return "\n".join(lines)

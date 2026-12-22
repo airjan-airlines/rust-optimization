@@ -300,6 +300,9 @@ def cmd_region(a: argparse.Namespace) -> int:
         "allowRequires": a.allow_requires,
         "stressRuns": a.stress_runs,
         "floatTolerance": a.float_tolerance,
+        "boundAgent": a.bound_agent,
+        "boundModel": a.bound_model,
+        "boundFile": a.float_bound_file,
     }
     run_id = new_run_id(f"region-{repo.name}-{a.pkg}")
     (RUNS / "crate").mkdir(parents=True, exist_ok=True)
@@ -330,6 +333,11 @@ def region_short(e: dict) -> str:
 
         body = format_stages(r.get("stages", []), e["stage"]) if r.get("stages") else str(r.get("detail") or "")[:600]
         return f"  {'✓' if e['ok'] else '✗'} {e['stage']} {e['ms']}ms\n" + "\n".join("      " + l for l in body.splitlines()[:40])
+    if t == "bounds_frozen":
+        if not e.get("contracts"):
+            return f"  bound: {e.get('source')}: no float contract needed ({e.get('rationale', '')[:200]})"
+        cl = "; ".join(f"{c['fn']}: requires [{', '.join(c['requires'])}] ensures [{', '.join(c['ensures'])}]" for c in e["contracts"])
+        return f"  bound FROZEN by {e.get('source')}: {cl}\n      why: {e.get('rationale', '')[:500]}"
     if t == "target_finished":
         bits = []
         if e.get("proofScope") == "conditional":
@@ -346,6 +354,9 @@ def region_short(e: dict) -> str:
 
             b = _re.sub(r"(\w) \(", r"\1(", fb["bound"]).replace("( ", "(").replace(" )", ")").replace(" ,", ",")
             bits.append(f"{fb['fn']}: result may differ from the original; proved |{fb['output']} - exact| bound: {b}")
+        if e.get("frozenBounds"):
+            fz = e["frozenBounds"]
+            bits.append(f"contract fixed in advance by {fz['source']}, not by the prover")
         if e.get("atomicTrace"):
             st_ = e.get("stress") or {}
             bits.append("same atomic trace" + (f"; stress {st_.get('runs', 0) - st_.get('failed', 0)}/{st_.get('runs', 0)} passed" if st_ else ""))
@@ -428,6 +439,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--allow-requires", action="store_true")
     rg.add_argument("--stress-runs", type=int, default=50, help="extra crate-test runs when the change touches atomic code")
     rg.add_argument("--float-tolerance", action="store_true", help="accept float error-bound contracts (results may differ from the original within a proved bound; each bound is listed in the result)")
+    rg.add_argument("--bound-agent", action="store_true", help="an independent agent fixes the float contract (domain + error bound) before the prover starts; the prover cannot change it")
+    rg.add_argument("--bound-model", help="model for the bound agent (default: --model)")
+    rg.add_argument("--float-bound-file", help="JSON file with the frozen float contract (a human chooses the bound instead of the bound agent)")
     rg.add_argument("--model", default=DEFAULT_MODEL)
     rg.add_argument("--effort", default="high")
     rg.add_argument("--quiet", action="store_true")

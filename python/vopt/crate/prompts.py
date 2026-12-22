@@ -435,6 +435,7 @@ plus `group_ieee32_casts` for `f32 as f64` (exact) and `f64 as f32` (rounded).
   is a power of two, `a*b + c -> mul_add`, `x + 0.0 -> x` (wrong for -0.0), `x * 0.0 -> 0.0` (NaN, inf),
   `x - x -> 0.0`, reordering a sum, splitting a sum into several accumulators.
 {float_tolerance_rule}
+{frozen_rule}
 
 ## Rules (the check enforces them)
 - ORIGINAL: only specs, proofs and `verus!` wrappers may be added; its erased code must be identical.
@@ -477,6 +478,30 @@ Submit one of:
 """
 
 
+FROZEN = """
+## FROZEN CONTRACT (chosen by {source} before you started; you cannot change it)
+{contract}
+- Lift these functions as entries with EXACTLY these `requires` (no more, no fewer) and with every
+  `ensures` clause above, character for character (spacing may differ). You may add further
+  `ensures` clauses. Paste the helper spec fns verbatim. Do not define or import anything else with
+  the names these clauses use (the check rejects it).
+- The ORIGINAL must be proved to satisfy this contract first. If it cannot (the bound is too tight
+  for the original code), say so and submit UNSUITABLE with the reason; do not work around it.
+- Rationale given for this contract: {rationale}
+"""
+
+
+def _frozen_rule(st) -> str:
+    from .bounds import describe
+    from .region import info
+
+    fb = (info(st).get("frozenBounds") or {}) if getattr(st, "run_dir", None) else {}
+    spec = fb.get("spec") or {}
+    if not spec.get("contracts"):
+        return ""
+    return FROZEN.format(source=fb.get("source", "?"), contract=describe(spec), rationale=spec.get("rationale") or "(none)")
+
+
 def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = "") -> str:
     return REGION_TASK.format(
         pkg=st.pkg,
@@ -495,6 +520,7 @@ def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = ""
         ieee_file=st.path(st.pkg_dir) / "src" / "vopt_ieee64.rs",
         ieee32_file=st.path(st.pkg_dir) / "src" / "vopt_ieee32.rs",
         float_tolerance_rule=FLOAT_TOL if getattr(st, "float_tolerance", False) else FLOAT_EXACT,
+        frozen_rule=_frozen_rule(st),
         guide=GUIDE,
         index=VSTD_INDEX,
         facts=VERUS_FACTS,
