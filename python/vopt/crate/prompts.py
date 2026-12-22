@@ -320,7 +320,12 @@ FLOAT_TOL = """- The user allowed ERROR-BOUND contracts for float outputs: `rabs
   `lemma_rnd_err_add(x, y)` (no ETA for sums), `lemma_add/sub/mul/div/fma(x, y, o)` (finite, no
   overflow), `lemma_rnd_mono`, `lemma_consts`. Real-number steps need `by (nonlinear_arith)` with the
   facts listed in `requires`; keep the inputs bounded (e.g. `rabs(fval(x)) <= MAXF() / 1024`) so
-  nothing overflows. TwoSum (`ax_two_sum`) gives error-free sums for compensated summation."""
+  nothing overflows. TwoSum (`ax_two_sum`) gives error-free sums for compensated summation.
+  When the changed part (e.g. a sum) feeds code that stays the same (a sqrt, a division, a
+  library call), a useful contract shape (not required) is: the intermediate is within a bound,
+  the rest is exact given it:
+      exists|s: f32| rabs32(fval32(s) - sum_sq(src@)) <= B && same_seq32(final(dst)@, rest(src@, s))
+  where `rest` is a spec function computing the unchanged remainder from `s`."""
 
 REGION_TASK = """You are optimizing real Rust code for speed, with every change PROVED equivalent by Verus.
 You may change any code in the package: several functions, new private helpers, private types.
@@ -427,6 +432,12 @@ plus `group_ieee32_casts` for `f32 as f64` (exact) and `f64 as f32` (rounded).
   `lemma_add_comm`, `lemma_mul_comm`, `lemma_same_trans`. Values: `lemma_fadd_val(x, y)` etc. give
   `fval(fadd(x, y)) == rnd(fval(x) + fval(y))` when finite and in range; `lemma_rnd_err_add(x, y)`
   bounds the rounding error.
+- Slices / Vecs of floats: `same_seq(final(dst)@, E)` (`same` for every element).
+- Library functions (`exp`, `ln`, `sin`, `tanh`, `powf`, `powi`, `floor`, `round`, ... ; not `hypot`,
+  `copysign`) are BLACK BOXES: `x.exp()` gives `fexp(x)` (`fln`, `ftanh`, `fpowi(x, n)`, ...), and
+  nothing is known about its value. So keep these calls on the same inputs as the original
+  (`same(r, fexp(fadd(a, b)))` proves after `a + b -> b + a`); a change that alters or replaces
+  them cannot be proved. `x.max(y)` / `x.min(y)` are exact (`res_max`, `res_min`).
 - Exact rewrites that ARE valid: reusing a computed value, `x * 2.0 <-> x + x`, `x / 2^k <-> x * 2^-k`,
   `x - y <-> x + (-y)`, `x * 1.0 -> x`, `x + (-0.0) -> x`, operand swaps (`a + b <-> b + a`), int
   sums below 2^53 converted once. Prove them from `res_add/res_mul/...` (section 3 of the file),

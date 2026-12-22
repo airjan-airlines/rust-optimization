@@ -274,13 +274,56 @@ fn split_top_comma(ts: TokenStream) -> Option<(String, TokenStream)> {
 }
 
 /// `same(o, E)`: o is the IEEE result E (bit-identical, or both NaN; Rust does not fix NaN bits).
+/// `same_seq(o@, E)`: the same for a sequence of floats (a slice or Vec output).
 fn pins_same(toks: &[TokenTree], o: &str, outs: &[String]) -> bool {
     let [TokenTree::Ident(f), TokenTree::Group(g)] = toks else { return false };
-    if (f != "same" && f != "same32") || g.delimiter() != proc_macro2::Delimiter::Parenthesis {
+    if g.delimiter() != proc_macro2::Delimiter::Parenthesis {
         return false;
     }
+    let ok_lhs: Vec<String> = if f == "same" || f == "same32" {
+        vec![o.to_string(), format!("*{o}")]
+    } else if f == "same_seq" || f == "same_seq32" {
+        vec![format!("{o}@"), format!("(*{o})@"), format!("final({o})@")]
+    } else {
+        return false;
+    };
     let Some((lhs, rhs)) = split_top_comma(g.stream()) else { return false };
-    (lhs == o || lhs == format!("*{o}")) && !outs.iter().any(|x| mentions(rhs.clone(), x))
+    ok_lhs.contains(&lhs) && !outs.iter().any(|x| mentions(rhs.clone(), x))
+}
+
+/// `exists|v: f32| rabs32(fval32(v) - E) <= B && C`: some float v is within B of E (E and B
+/// mention neither outputs nor v), and C pins the output `o` given v (C may itself be such a
+/// clause). For a reordered sum feeding unchanged code: the sum may move within the bound, the
+/// rest is computed exactly as the original computes it from that sum.
+pub(crate) fn witness_bound(clause: &str, o: &str, outs: &[String]) -> bool {
+    let Ok(ts) = clause.parse::<TokenStream>() else { return false };
+    let toks: Vec<TokenTree> = ts.into_iter().collect();
+    let (Some(TokenTree::Ident(ex)), Some(TokenTree::Punct(b1)), Some(TokenTree::Ident(v)), Some(TokenTree::Punct(colon)), Some(TokenTree::Ident(ty)), Some(TokenTree::Punct(b2))) =
+        (toks.first(), toks.get(1), toks.get(2), toks.get(3), toks.get(4), toks.get(5))
+    else {
+        return false;
+    };
+    if ex != "exists" || b1.as_char() != '|' || colon.as_char() != ':' || b2.as_char() != '|' || (ty != "f32" && ty != "f64") {
+        return false;
+    }
+    let mut body: Vec<TokenTree> = toks[6..].to_vec();
+    if let [TokenTree::Group(g)] = body.as_slice() {
+        if g.delimiter() == proc_macro2::Delimiter::Parenthesis {
+            body = g.stream().into_iter().collect();
+        }
+    }
+    // split at the first top-level `&&`
+    let Some(i) = (0..body.len().saturating_sub(1)).find(|&i| {
+        matches!((&body[i], &body[i + 1]), (TokenTree::Punct(a), TokenTree::Punct(b)) if a.as_char() == '&' && b.as_char() == '&' && a.spacing() == proc_macro2::Spacing::Joint)
+    }) else {
+        return false;
+    };
+    let first: TokenStream = body[..i].iter().cloned().collect();
+    let rest: TokenStream = body[i + 2..].iter().cloned().collect();
+    let v = v.to_string();
+    let mut outs_v = outs.to_vec();
+    outs_v.push(v.clone());
+    float_bound(&first.to_string(), &v, &outs_v) && pins(&rest.to_string(), o, outs)
 }
 
 /// `rabs(fval(o) - E) <= B` with E, B free of outputs (f32: `rabs32`, `fval32`).
@@ -310,7 +353,7 @@ pub(crate) fn pins(clause: &str, o: &str, outs: &[String]) -> bool {
     if pins_same(&toks, o, outs) {
         return true;
     }
-    if FLOAT_TOLERANCE.load(std::sync::atomic::Ordering::Relaxed) && float_bound(clause, o, outs) {
+    if FLOAT_TOLERANCE.load(std::sync::atomic::Ordering::Relaxed) && (float_bound(clause, o, outs) || witness_bound(clause, o, outs)) {
         return true;
     }
     // first top-level `==` that is not part of `==>` / `===` / `<==>`

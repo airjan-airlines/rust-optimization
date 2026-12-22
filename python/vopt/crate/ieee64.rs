@@ -5,7 +5,9 @@
 //!   2. Rounding     - round-to-nearest, ties-to-even, as a predicate on floats. DEFINITIONS.
 //!   3. Semantics    - what each operation returns (IEEE 754-2019 §5-7, Rust RFC 3514). DEFINITIONS.
 //!   4. Trusted      - (a) Rust's operations behave as section 3 says;
-//!                     (b) facts about the set of binary64 numbers.
+//!                     (b) facts about the set of binary64 numbers;
+//!                     (c) library functions (exp, sin, powf, ...) as black boxes: same
+//!                         inputs give the same outputs, nothing else is assumed.
 //!                     Every item is tested against this machine by validate_ieee.py.
 //!   5. Derived      - error bounds, exactness, uniqueness, exact spec functions. PROVED.
 //!
@@ -61,6 +63,10 @@ pub open spec fn canon(x: f64) -> f64 { if isnan(x) { cnan() } else { x } }
 /// Equal as IEEE results: identical bits, or both NaN (Rust does not fix NaN bit patterns).
 pub open spec fn same(a: f64, b: f64) -> bool { canon(a) == canon(b) }
 pub open spec fn same_raw(a: f64, b: f64) -> bool { (isnan(a) && isnan(b)) || a == b }
+/// `same` for every element: contracts for slice / Vec outputs (`same_seq(final(dst)@, E)`)
+pub open spec fn same_seq(a: Seq<f64>, b: Seq<f64>) -> bool {
+    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] same(a[i], b[i])
+}
 
 pub const SIGN: u64 = 0x8000_0000_0000_0000u64;
 
@@ -293,6 +299,183 @@ pub broadcast group group_ieee64 {
     ax_from_i64, ax_from_i32, ax_from_u64, ax_from_u32, ax_from_usize,
     ax_to_i64, ax_to_i32, ax_to_u64, ax_to_u32, ax_to_usize,
 }
+
+// ============================================================================ 4c. trusted: black-box library functions
+// Functions this model does not give a mathematical meaning. The only assumption is that each
+// is a FUNCTION of its inputs up to NaN payloads: equal inputs (NaNs counted equal) give equal
+// outputs (NaNs counted equal). That is all a proof needs when the optimized code calls them on
+// the same values as the original (e.g. a reordered sum followed by an unchanged `exp`).
+// A proof cannot use what they compute, so code that changes or replaces these calls cannot be
+// proved. Tested on this machine by validate_blackbox.rs (NaN payloads, signaling NaNs,
+// repeatability). Rust leaves their precision to the platform: the assumption is that the
+// original and the optimized code run on the same platform with the same library, and that the
+// calls are evaluated at run time. The compiler may evaluate a call on CONSTANT arguments itself,
+// with a different result (seen here for f32 `powi(3)`, 1 ulp), so the rule does not cover a call whose
+// arguments become constants in one version and not the other.
+// Not black boxes (the result depends on which NaN is passed): `copysign` (copies the NaN's sign),
+// `hypot` (hypot(inf, NaN) is inf for a quiet NaN, NaN for a signaling one).
+// `max`/`min` are not black boxes: their result is given exactly below, as Rust documents it
+// (a NaN argument is ignored; for +0 and -0 either may be returned).
+
+pub uninterp spec fn bb_exp(x: f64) -> f64;
+/// `x.exp()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp(x))`
+pub open spec fn fexp(x: f64) -> f64 { canon(bb_exp(canon(x))) }
+pub assume_specification[ f64::exp ](x: f64) -> (o: f64) ensures canon(o) == fexp(x);
+pub uninterp spec fn bb_exp2(x: f64) -> f64;
+/// `x.exp2()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp2(x))`
+pub open spec fn fexp2(x: f64) -> f64 { canon(bb_exp2(canon(x))) }
+pub assume_specification[ f64::exp2 ](x: f64) -> (o: f64) ensures canon(o) == fexp2(x);
+pub uninterp spec fn bb_exp_m1(x: f64) -> f64;
+/// `x.exp_m1()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp_m1(x))`
+pub open spec fn fexp_m1(x: f64) -> f64 { canon(bb_exp_m1(canon(x))) }
+pub assume_specification[ f64::exp_m1 ](x: f64) -> (o: f64) ensures canon(o) == fexp_m1(x);
+pub uninterp spec fn bb_ln(x: f64) -> f64;
+/// `x.ln()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fln(x))`
+pub open spec fn fln(x: f64) -> f64 { canon(bb_ln(canon(x))) }
+pub assume_specification[ f64::ln ](x: f64) -> (o: f64) ensures canon(o) == fln(x);
+pub uninterp spec fn bb_log2(x: f64) -> f64;
+/// `x.log2()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, flog2(x))`
+pub open spec fn flog2(x: f64) -> f64 { canon(bb_log2(canon(x))) }
+pub assume_specification[ f64::log2 ](x: f64) -> (o: f64) ensures canon(o) == flog2(x);
+pub uninterp spec fn bb_log10(x: f64) -> f64;
+/// `x.log10()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, flog10(x))`
+pub open spec fn flog10(x: f64) -> f64 { canon(bb_log10(canon(x))) }
+pub assume_specification[ f64::log10 ](x: f64) -> (o: f64) ensures canon(o) == flog10(x);
+pub uninterp spec fn bb_ln_1p(x: f64) -> f64;
+/// `x.ln_1p()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fln_1p(x))`
+pub open spec fn fln_1p(x: f64) -> f64 { canon(bb_ln_1p(canon(x))) }
+pub assume_specification[ f64::ln_1p ](x: f64) -> (o: f64) ensures canon(o) == fln_1p(x);
+pub uninterp spec fn bb_sin(x: f64) -> f64;
+/// `x.sin()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsin(x))`
+pub open spec fn fsin(x: f64) -> f64 { canon(bb_sin(canon(x))) }
+pub assume_specification[ f64::sin ](x: f64) -> (o: f64) ensures canon(o) == fsin(x);
+pub uninterp spec fn bb_cos(x: f64) -> f64;
+/// `x.cos()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcos(x))`
+pub open spec fn fcos(x: f64) -> f64 { canon(bb_cos(canon(x))) }
+pub assume_specification[ f64::cos ](x: f64) -> (o: f64) ensures canon(o) == fcos(x);
+pub uninterp spec fn bb_tan(x: f64) -> f64;
+/// `x.tan()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftan(x))`
+pub open spec fn ftan(x: f64) -> f64 { canon(bb_tan(canon(x))) }
+pub assume_specification[ f64::tan ](x: f64) -> (o: f64) ensures canon(o) == ftan(x);
+pub uninterp spec fn bb_asin(x: f64) -> f64;
+/// `x.asin()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fasin(x))`
+pub open spec fn fasin(x: f64) -> f64 { canon(bb_asin(canon(x))) }
+pub assume_specification[ f64::asin ](x: f64) -> (o: f64) ensures canon(o) == fasin(x);
+pub uninterp spec fn bb_acos(x: f64) -> f64;
+/// `x.acos()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, facos(x))`
+pub open spec fn facos(x: f64) -> f64 { canon(bb_acos(canon(x))) }
+pub assume_specification[ f64::acos ](x: f64) -> (o: f64) ensures canon(o) == facos(x);
+pub uninterp spec fn bb_atan(x: f64) -> f64;
+/// `x.atan()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fatan(x))`
+pub open spec fn fatan(x: f64) -> f64 { canon(bb_atan(canon(x))) }
+pub assume_specification[ f64::atan ](x: f64) -> (o: f64) ensures canon(o) == fatan(x);
+pub uninterp spec fn bb_sinh(x: f64) -> f64;
+/// `x.sinh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsinh(x))`
+pub open spec fn fsinh(x: f64) -> f64 { canon(bb_sinh(canon(x))) }
+pub assume_specification[ f64::sinh ](x: f64) -> (o: f64) ensures canon(o) == fsinh(x);
+pub uninterp spec fn bb_cosh(x: f64) -> f64;
+/// `x.cosh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcosh(x))`
+pub open spec fn fcosh(x: f64) -> f64 { canon(bb_cosh(canon(x))) }
+pub assume_specification[ f64::cosh ](x: f64) -> (o: f64) ensures canon(o) == fcosh(x);
+pub uninterp spec fn bb_tanh(x: f64) -> f64;
+/// `x.tanh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftanh(x))`
+pub open spec fn ftanh(x: f64) -> f64 { canon(bb_tanh(canon(x))) }
+pub assume_specification[ f64::tanh ](x: f64) -> (o: f64) ensures canon(o) == ftanh(x);
+pub uninterp spec fn bb_asinh(x: f64) -> f64;
+/// `x.asinh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fasinh(x))`
+pub open spec fn fasinh(x: f64) -> f64 { canon(bb_asinh(canon(x))) }
+pub assume_specification[ f64::asinh ](x: f64) -> (o: f64) ensures canon(o) == fasinh(x);
+pub uninterp spec fn bb_acosh(x: f64) -> f64;
+/// `x.acosh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, facosh(x))`
+pub open spec fn facosh(x: f64) -> f64 { canon(bb_acosh(canon(x))) }
+pub assume_specification[ f64::acosh ](x: f64) -> (o: f64) ensures canon(o) == facosh(x);
+pub uninterp spec fn bb_atanh(x: f64) -> f64;
+/// `x.atanh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fatanh(x))`
+pub open spec fn fatanh(x: f64) -> f64 { canon(bb_atanh(canon(x))) }
+pub assume_specification[ f64::atanh ](x: f64) -> (o: f64) ensures canon(o) == fatanh(x);
+pub uninterp spec fn bb_cbrt(x: f64) -> f64;
+/// `x.cbrt()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcbrt(x))`
+pub open spec fn fcbrt(x: f64) -> f64 { canon(bb_cbrt(canon(x))) }
+pub assume_specification[ f64::cbrt ](x: f64) -> (o: f64) ensures canon(o) == fcbrt(x);
+pub uninterp spec fn bb_recip(x: f64) -> f64;
+/// `x.recip()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, frecip(x))`
+pub open spec fn frecip(x: f64) -> f64 { canon(bb_recip(canon(x))) }
+pub assume_specification[ f64::recip ](x: f64) -> (o: f64) ensures canon(o) == frecip(x);
+pub uninterp spec fn bb_floor(x: f64) -> f64;
+/// `x.floor()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ffloor(x))`
+pub open spec fn ffloor(x: f64) -> f64 { canon(bb_floor(canon(x))) }
+pub assume_specification[ f64::floor ](x: f64) -> (o: f64) ensures canon(o) == ffloor(x);
+pub uninterp spec fn bb_ceil(x: f64) -> f64;
+/// `x.ceil()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fceil(x))`
+pub open spec fn fceil(x: f64) -> f64 { canon(bb_ceil(canon(x))) }
+pub assume_specification[ f64::ceil ](x: f64) -> (o: f64) ensures canon(o) == fceil(x);
+pub uninterp spec fn bb_round(x: f64) -> f64;
+/// `x.round()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fround(x))`
+pub open spec fn fround(x: f64) -> f64 { canon(bb_round(canon(x))) }
+pub assume_specification[ f64::round ](x: f64) -> (o: f64) ensures canon(o) == fround(x);
+pub uninterp spec fn bb_round_ties_even(x: f64) -> f64;
+/// `x.round_ties_even()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fround_ties_even(x))`
+pub open spec fn fround_ties_even(x: f64) -> f64 { canon(bb_round_ties_even(canon(x))) }
+pub assume_specification[ f64::round_ties_even ](x: f64) -> (o: f64) ensures canon(o) == fround_ties_even(x);
+pub uninterp spec fn bb_trunc(x: f64) -> f64;
+/// `x.trunc()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftrunc(x))`
+pub open spec fn ftrunc(x: f64) -> f64 { canon(bb_trunc(canon(x))) }
+pub assume_specification[ f64::trunc ](x: f64) -> (o: f64) ensures canon(o) == ftrunc(x);
+pub uninterp spec fn bb_fract(x: f64) -> f64;
+/// `x.fract()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ffract(x))`
+pub open spec fn ffract(x: f64) -> f64 { canon(bb_fract(canon(x))) }
+pub assume_specification[ f64::fract ](x: f64) -> (o: f64) ensures canon(o) == ffract(x);
+pub uninterp spec fn bb_signum(x: f64) -> f64;
+/// `x.signum()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsignum(x))`
+pub open spec fn fsignum(x: f64) -> f64 { canon(bb_signum(canon(x))) }
+pub assume_specification[ f64::signum ](x: f64) -> (o: f64) ensures canon(o) == fsignum(x);
+pub uninterp spec fn bb_to_degrees(x: f64) -> f64;
+/// `x.to_degrees()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fto_degrees(x))`
+pub open spec fn fto_degrees(x: f64) -> f64 { canon(bb_to_degrees(canon(x))) }
+pub assume_specification[ f64::to_degrees ](x: f64) -> (o: f64) ensures canon(o) == fto_degrees(x);
+pub uninterp spec fn bb_to_radians(x: f64) -> f64;
+/// `x.to_radians()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fto_radians(x))`
+pub open spec fn fto_radians(x: f64) -> f64 { canon(bb_to_radians(canon(x))) }
+pub assume_specification[ f64::to_radians ](x: f64) -> (o: f64) ensures canon(o) == fto_radians(x);
+pub uninterp spec fn bb_powf(x: f64, y: f64) -> f64;
+pub open spec fn fpowf(x: f64, y: f64) -> f64 { canon(bb_powf(canon(x), canon(y))) }
+pub assume_specification[ f64::powf ](x: f64, y: f64) -> (o: f64) ensures canon(o) == fpowf(x, y);
+pub uninterp spec fn bb_atan2(x: f64, y: f64) -> f64;
+pub open spec fn fatan2(x: f64, y: f64) -> f64 { canon(bb_atan2(canon(x), canon(y))) }
+pub assume_specification[ f64::atan2 ](x: f64, y: f64) -> (o: f64) ensures canon(o) == fatan2(x, y);
+pub uninterp spec fn bb_log(x: f64, y: f64) -> f64;
+pub open spec fn flog(x: f64, y: f64) -> f64 { canon(bb_log(canon(x), canon(y))) }
+pub assume_specification[ f64::log ](x: f64, y: f64) -> (o: f64) ensures canon(o) == flog(x, y);
+pub uninterp spec fn bb_rem_euclid(x: f64, y: f64) -> f64;
+pub open spec fn frem_euclid(x: f64, y: f64) -> f64 { canon(bb_rem_euclid(canon(x), canon(y))) }
+pub assume_specification[ f64::rem_euclid ](x: f64, y: f64) -> (o: f64) ensures canon(o) == frem_euclid(x, y);
+pub uninterp spec fn bb_div_euclid(x: f64, y: f64) -> f64;
+pub open spec fn fdiv_euclid(x: f64, y: f64) -> f64 { canon(bb_div_euclid(canon(x), canon(y))) }
+pub assume_specification[ f64::div_euclid ](x: f64, y: f64) -> (o: f64) ensures canon(o) == fdiv_euclid(x, y);
+pub uninterp spec fn bb_powi(x: f64, n: i32) -> f64;
+pub open spec fn fpowi(x: f64, n: i32) -> f64 { canon(bb_powi(canon(x), n)) }
+pub assume_specification[ f64::powi ](x: f64, n: i32) -> (o: f64) ensures canon(o) == fpowi(x, n);
+
+/// `x.max(y)` / `x.min(y)`: the larger / smaller; a NaN argument is ignored (both NaN: NaN);
+/// equal values (only +0 and -0 differ) may return either argument.
+pub open spec fn res_max(x: f64, y: f64, o: f64) -> bool {
+    if isnan(x) && isnan(y) { isnan(o) }
+    else if isnan(x) { o == y }
+    else if isnan(y) { o == x }
+    else if cmp_lt(x, y) { o == y }
+    else if cmp_lt(y, x) { o == x }
+    else { o == x || o == y }
+}
+pub open spec fn res_min(x: f64, y: f64, o: f64) -> bool {
+    if isnan(x) && isnan(y) { isnan(o) }
+    else if isnan(x) { o == y }
+    else if isnan(y) { o == x }
+    else if cmp_lt(x, y) { o == x }
+    else if cmp_lt(y, x) { o == y }
+    else { o == x || o == y }
+}
+pub assume_specification[ f64::max ](x: f64, y: f64) -> (o: f64) ensures res_max(x, y, o);
+pub assume_specification[ f64::min ](x: f64, y: f64) -> (o: f64) ensures res_min(x, y, o);
 
 // ============================================================================ 4b. trusted: facts about binary64 numbers
 // Pure mathematics about the finite set of f64 values (no hardware involved).

@@ -404,6 +404,40 @@ def cmd_region_bound(a: argparse.Namespace) -> int:
     return 0 if r.get("ok") else 1
 
 
+def _subst(items: list[str]) -> dict[str, str]:
+    out = {}
+    for kv in items or []:
+        k, _, v = kv.partition("=")
+        if not v:
+            raise SystemExit(f"--subst {kv}: expected NAME=TYPE")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def cmd_extract(a: argparse.Namespace) -> int:
+    from .crate.extract import extract_crate
+
+    r = extract_crate(Path(a.src), a.fn, _subst(a.subst), Path(a.out), a.name)
+    if r.get("ok"):
+        print(f"extracted {', '.join(f['path'] for f in r['fns'])} -> {r['dir']} (builds: {r['build']})")
+        for w in r.get("rewrites", []):
+            print(f"  rewrite  {w}")
+        print(f"  trusted: {r['trusted']}")
+        return 0
+    print("extraction failed:\n  " + "\n  ".join(r.get("problems") or []))
+    if r.get("buildLog"):
+        print(r["buildLog"])
+    return 1
+
+
+def cmd_extract_check(a: argparse.Namespace) -> int:
+    from .crate.extract import check_back
+
+    r = check_back(Path(a.dir), Path(a.patched), Path(a.proved) if a.proved else None)
+    print(("OK  " if r["ok"] else "FAIL ") + r["detail"])
+    return 0 if r["ok"] else 1
+
+
 def cmd_crate_check(a: argparse.Namespace) -> int:
     from .crate.pipeline import check, format_check
     from .crate.ws import State
@@ -479,6 +513,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     rb = sub.add_parser("region-bound", help="(used by the region agent) ask the bound agent to freeze contracts for newly changed observable functions")
     rb.add_argument("run_dir")
     rb.set_defaults(func=cmd_region_bound)
+    ex = sub.add_parser("extract", help="copy a (generic, nested) function out of a real crate into a standalone crate")
+    ex.add_argument("src", help="source file of the real crate")
+    ex.add_argument("fn", help="function name, or a suffix of its enclosing names (inner::rms_row)")
+    ex.add_argument("--subst", action="append", default=[], help="type parameter to fill in, e.g. T=f32 (repeatable)")
+    ex.add_argument("--out", required=True, help="directory for the standalone crate")
+    ex.add_argument("--name", default=None, help="package name (default extract_<fn>)")
+    ex.set_defaults(func=cmd_extract)
+    xc = sub.add_parser("extract-check", help="check that a patched real function is exactly the proved extracted code")
+    xc.add_argument("dir", help="the extracted crate (with extract.json)")
+    xc.add_argument("patched", help="the real crate's source file with the change applied")
+    xc.add_argument("--proved", default=None, help="the proved code (default DIR/src/lib.rs)")
+    xc.set_defaults(func=cmd_extract_check)
     cc = sub.add_parser("crate-check", help="(used by the lift agent) run the crate-mode checks")
     cc.add_argument("run_dir")
     cc.add_argument("--only", choices=["spec", "erasure", "verus", "equiv"])

@@ -776,7 +776,7 @@ pub fn lift(lifted: &Path, pkg: Option<&str>, pkg_dir: &str, entries: &[String],
                         p
                     });
                     if !exact {
-                        for c in sp.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs)) {
+                        for c in sp.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs) || crate::verus::witness_bound(c, o, &outs)) {
                             float_bounds.push(json!({ "fn": e, "output": o, "bound": c }));
                         }
                     }
@@ -1052,7 +1052,7 @@ pub fn check(lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &str, allow_require
                         p
                     });
                     if !exact {
-                        for c in ls.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs)) {
+                        for c in ls.ensures.iter().filter(|c| crate::verus::float_bound(c, o, &outs) || crate::verus::witness_bound(c, o, &outs)) {
                             float_bounds.push(json!({ "fn": label, "output": o, "bound": c }));
                         }
                     }
@@ -1717,6 +1717,20 @@ impl B {
         FLOAT_TOLERANCE.store(true, Relaxed);
         assert!(pins(bound, "r", &outs));
         assert!(!pins("rabs(fval(r) - fval(a)) <= rabs(fval(r))", "r", &outs));
+        // sequences of floats
+        let d = vec!["dst".to_string()];
+        assert!(pins("same_seq32(final(dst)@, norm32(src@, alpha@))", "dst", &d));
+        assert!(!pins("same_seq32(final(dst)@, norm32(final(dst)@, alpha@))", "dst", &d));
+        assert!(!pins("same_seq32(src@, final(dst)@)", "dst", &d));
+        // an intermediate value within a bound, the rest exact
+        let w = "exists|s: f32| rabs32(fval32(s) - sumsq(src@)) <= B(src@) && same_seq32(final(dst)@, rest32(src@, alpha@, s))";
+        assert!(pins(w, "dst", &d));
+        assert!(pins("exists|s: f32| (rabs32(fval32(s) - E(x)) <= B(x) && exists|t: f32| rabs32(fval32(t) - F(x, s)) <= C(x) && same32(r, g32(s, t)))", "r", &outs));
+        assert!(!pins("exists|s: f32| rabs32(fval32(s) - sumsq(final(dst)@)) <= B(src@) && same_seq32(final(dst)@, rest32(src@, alpha@, s))", "dst", &d), "E mentions the output");
+        assert!(!pins("exists|s: f32| rabs32(fval32(s) - s) <= B(src@) && same_seq32(final(dst)@, rest32(src@, alpha@, s))", "dst", &d), "E mentions the witness");
+        assert!(!pins("exists|s: f32| rabs32(fval32(s) - E(x)) <= B(x) && same_seq32(final(dst)@, final(dst)@)", "dst", &d), "rest mentions the output");
+        assert!(!pins("exists|s: f32| rabs32(fval32(s) - E(x)) <= B(x) || same_seq32(final(dst)@, rest32(s))", "dst", &d), "needs &&");
         FLOAT_TOLERANCE.store(false, Relaxed);
+        assert!(!pins(w, "dst", &d), "bounds need --float-tolerance");
     }
 }

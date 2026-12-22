@@ -2,6 +2,7 @@
 //! completed (pass or fail); nonzero only on an internal error.
 mod contract;
 mod corpus;
+mod extract;
 mod fingerprint;
 mod gen;
 mod guard;
@@ -57,6 +58,15 @@ enum Cmd {
         #[arg(long = "fn")] fns: Vec<String>,
         #[arg(long, default_value_t = 900)] timeout: u64,
     },
+    /// Copy a (possibly generic, nested) function and the same-file functions it calls out of a
+    /// source file, with generic parameters replaced (`--subst T=f32`).
+    Extract {
+        #[arg(long)] file: PathBuf,
+        #[arg(long = "fn")] name: String,
+        #[arg(long = "subst")] subst: Vec<String>,
+    },
+    /// Compare the functions of two Rust files token by token (whitespace/comments ignored).
+    SameCode { #[arg(long)] a: PathBuf, #[arg(long)] b: PathBuf },
     /// Crate mode: replace a function's body in a plain-Rust file with a candidate's body.
     CrateSplice {
         #[arg(long)] file: PathBuf,
@@ -216,6 +226,18 @@ fn main() {
                     "violations": r.violations,
                 })
             }
+            Cmd::Extract { file, name, subst } => {
+                let mut m = std::collections::BTreeMap::new();
+                for kv in subst {
+                    let (k, v) = kv.split_once('=').ok_or_else(|| format!("--subst {kv}: expected NAME=TYPE"))?;
+                    m.insert(k.trim().to_string(), v.trim().to_string());
+                }
+                extract::extract(&read(&file)?, &name, &m)
+            }
+            Cmd::SameCode { a, b } => match extract::same_code(&read(&a)?, &read(&b)?) {
+                Ok(()) => json!({ "ok": true }),
+                Err(d) => json!({ "ok": false, "diff": d }),
+            },
             Cmd::CrateSnapshot { dir, pkg, out, timeout } => krate::snapshot(&dir, &pkg, &out, Duration::from_secs(timeout)),
             Cmd::CrateDiff { dir, pkg, baseline, allow_prefix, timeout } => krate::diff(&dir, &pkg, &baseline, &allow_prefix, Duration::from_secs(timeout)),
             Cmd::CrateVerify { dir, pkg, timeout } => krate::verify(&dir, &pkg, Duration::from_secs(timeout)),

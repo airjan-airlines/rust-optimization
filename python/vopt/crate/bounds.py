@@ -57,6 +57,12 @@ Write a contract for each listed function that returns floats or writes floats t
   original meets with a little room, and that is still useful to callers. Name the output the
   way the function's signature will (`r` for the return value). Use real literals like
   `(2 as real)`.
+  For slices/Vecs of floats, `same_seq(final(dst)@, E)` is bit-exact per element. Library
+  functions (`exp`, `tanh`, `powf`, ...) are black boxes (`fexp(x)`, `ftanh(x)`, ...): nothing is
+  known about their values, so state contracts around them, not through them.
+  A shape that often fits (a suggestion, not a requirement): when a computed intermediate (a sum)
+  feeds code that should stay exact (a sqrt, a division), bound the intermediate and pin the rest:
+      exists|s: f32| rabs32(fval32(s) - <exact sum>) <= <bound> && same_seq32(final(dst)@, <rest given s>)
 - `helpers` (optional): `pub open spec fn` definitions your clauses use (e.g. a sum of |x_i|).
   Only spec code, using the model's names.
 

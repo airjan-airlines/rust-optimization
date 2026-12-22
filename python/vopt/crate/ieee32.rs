@@ -7,7 +7,9 @@
 //!   2. Rounding     - round-to-nearest, ties-to-even, as a predicate on floats. DEFINITIONS.
 //!   3. Semantics    - what each operation returns (IEEE 754-2019 §5-7, Rust RFC 3514). DEFINITIONS.
 //!   4. Trusted      - (a) Rust's operations behave as section 3 says;
-//!                     (b) facts about the set of binary32 numbers.
+//!                     (b) facts about the set of binary32 numbers;
+//!                     (c) library functions (exp, sin, powf, ...) as black boxes: same
+//!                         inputs give the same outputs, nothing else is assumed.
 //!                     Every item is tested against this machine by validate_ieee.py.
 //!   5. Derived      - error bounds, exactness, uniqueness, exact spec functions. PROVED.
 //!
@@ -65,6 +67,10 @@ pub open spec fn canon32(x: f32) -> f32 { if isnan32(x) { cnan32() } else { x } 
 /// Equal as IEEE results: identical bits, or both NaN (Rust does not fix NaN bit patterns).
 pub open spec fn same32(a: f32, b: f32) -> bool { canon32(a) == canon32(b) }
 pub open spec fn same_raw32(a: f32, b: f32) -> bool { (isnan32(a) && isnan32(b)) || a == b }
+/// `same` for every element: contracts for slice / Vec outputs (`same_seq(final(dst)@, E)`)
+pub open spec fn same_seq32(a: Seq<f32>, b: Seq<f32>) -> bool {
+    a.len() == b.len() && forall|i: int| 0 <= i < a.len() ==> #[trigger] same32(a[i], b[i])
+}
 
 pub const SIGN32: u32 = 0x8000_0000u32;
 
@@ -297,6 +303,183 @@ pub broadcast group group_ieee32 {
     ax_from_i64_32, ax_from_i32_32, ax_from_u64_32, ax_from_u32_32, ax_from_usize32,
     ax_to_i64_32, ax_to_i32_32, ax_to_u64_32, ax_to_u32_32, ax_to_usize32,
 }
+
+// ============================================================================ 4c. trusted: black-box library functions
+// Functions this model does not give a mathematical meaning. The only assumption is that each
+// is a FUNCTION of its inputs up to NaN payloads: equal inputs (NaNs counted equal) give equal
+// outputs (NaNs counted equal). That is all a proof needs when the optimized code calls them on
+// the same values as the original (e.g. a reordered sum followed by an unchanged `exp`).
+// A proof cannot use what they compute, so code that changes or replaces these calls cannot be
+// proved. Tested on this machine by validate_blackbox.rs (NaN payloads, signaling NaNs,
+// repeatability). Rust leaves their precision to the platform: the assumption is that the
+// original and the optimized code run on the same platform with the same library, and that the
+// calls are evaluated at run time. The compiler may evaluate a call on CONSTANT arguments itself,
+// with a different result (seen here for f32 `powi(3)`, 1 ulp), so the rule does not cover a call whose
+// arguments become constants in one version and not the other.
+// Not black boxes (the result depends on which NaN is passed): `copysign` (copies the NaN's sign),
+// `hypot` (hypot(inf, NaN) is inf for a quiet NaN, NaN for a signaling one).
+// `max`/`min` are not black boxes: their result is given exactly below, as Rust documents it
+// (a NaN argument is ignored; for +0 and -0 either may be returned).
+
+pub uninterp spec fn bb_exp32(x: f32) -> f32;
+/// `x.exp()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp(x))`
+pub open spec fn fexp32(x: f32) -> f32 { canon32(bb_exp32(canon32(x))) }
+pub assume_specification[ f32::exp ](x: f32) -> (o: f32) ensures canon32(o) == fexp32(x);
+pub uninterp spec fn bb_exp2_32(x: f32) -> f32;
+/// `x.exp2()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp2(x))`
+pub open spec fn fexp2_32(x: f32) -> f32 { canon32(bb_exp2_32(canon32(x))) }
+pub assume_specification[ f32::exp2 ](x: f32) -> (o: f32) ensures canon32(o) == fexp2_32(x);
+pub uninterp spec fn bb_exp_m1_32(x: f32) -> f32;
+/// `x.exp_m1()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fexp_m1(x))`
+pub open spec fn fexp_m1_32(x: f32) -> f32 { canon32(bb_exp_m1_32(canon32(x))) }
+pub assume_specification[ f32::exp_m1 ](x: f32) -> (o: f32) ensures canon32(o) == fexp_m1_32(x);
+pub uninterp spec fn bb_ln32(x: f32) -> f32;
+/// `x.ln()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fln(x))`
+pub open spec fn fln32(x: f32) -> f32 { canon32(bb_ln32(canon32(x))) }
+pub assume_specification[ f32::ln ](x: f32) -> (o: f32) ensures canon32(o) == fln32(x);
+pub uninterp spec fn bb_log2_32(x: f32) -> f32;
+/// `x.log2()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, flog2(x))`
+pub open spec fn flog2_32(x: f32) -> f32 { canon32(bb_log2_32(canon32(x))) }
+pub assume_specification[ f32::log2 ](x: f32) -> (o: f32) ensures canon32(o) == flog2_32(x);
+pub uninterp spec fn bb_log10_32(x: f32) -> f32;
+/// `x.log10()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, flog10(x))`
+pub open spec fn flog10_32(x: f32) -> f32 { canon32(bb_log10_32(canon32(x))) }
+pub assume_specification[ f32::log10 ](x: f32) -> (o: f32) ensures canon32(o) == flog10_32(x);
+pub uninterp spec fn bb_ln_1p32(x: f32) -> f32;
+/// `x.ln_1p()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fln_1p(x))`
+pub open spec fn fln_1p32(x: f32) -> f32 { canon32(bb_ln_1p32(canon32(x))) }
+pub assume_specification[ f32::ln_1p ](x: f32) -> (o: f32) ensures canon32(o) == fln_1p32(x);
+pub uninterp spec fn bb_sin32(x: f32) -> f32;
+/// `x.sin()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsin(x))`
+pub open spec fn fsin32(x: f32) -> f32 { canon32(bb_sin32(canon32(x))) }
+pub assume_specification[ f32::sin ](x: f32) -> (o: f32) ensures canon32(o) == fsin32(x);
+pub uninterp spec fn bb_cos32(x: f32) -> f32;
+/// `x.cos()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcos(x))`
+pub open spec fn fcos32(x: f32) -> f32 { canon32(bb_cos32(canon32(x))) }
+pub assume_specification[ f32::cos ](x: f32) -> (o: f32) ensures canon32(o) == fcos32(x);
+pub uninterp spec fn bb_tan32(x: f32) -> f32;
+/// `x.tan()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftan(x))`
+pub open spec fn ftan32(x: f32) -> f32 { canon32(bb_tan32(canon32(x))) }
+pub assume_specification[ f32::tan ](x: f32) -> (o: f32) ensures canon32(o) == ftan32(x);
+pub uninterp spec fn bb_asin32(x: f32) -> f32;
+/// `x.asin()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fasin(x))`
+pub open spec fn fasin32(x: f32) -> f32 { canon32(bb_asin32(canon32(x))) }
+pub assume_specification[ f32::asin ](x: f32) -> (o: f32) ensures canon32(o) == fasin32(x);
+pub uninterp spec fn bb_acos32(x: f32) -> f32;
+/// `x.acos()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, facos(x))`
+pub open spec fn facos32(x: f32) -> f32 { canon32(bb_acos32(canon32(x))) }
+pub assume_specification[ f32::acos ](x: f32) -> (o: f32) ensures canon32(o) == facos32(x);
+pub uninterp spec fn bb_atan32(x: f32) -> f32;
+/// `x.atan()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fatan(x))`
+pub open spec fn fatan32(x: f32) -> f32 { canon32(bb_atan32(canon32(x))) }
+pub assume_specification[ f32::atan ](x: f32) -> (o: f32) ensures canon32(o) == fatan32(x);
+pub uninterp spec fn bb_sinh32(x: f32) -> f32;
+/// `x.sinh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsinh(x))`
+pub open spec fn fsinh32(x: f32) -> f32 { canon32(bb_sinh32(canon32(x))) }
+pub assume_specification[ f32::sinh ](x: f32) -> (o: f32) ensures canon32(o) == fsinh32(x);
+pub uninterp spec fn bb_cosh32(x: f32) -> f32;
+/// `x.cosh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcosh(x))`
+pub open spec fn fcosh32(x: f32) -> f32 { canon32(bb_cosh32(canon32(x))) }
+pub assume_specification[ f32::cosh ](x: f32) -> (o: f32) ensures canon32(o) == fcosh32(x);
+pub uninterp spec fn bb_tanh32(x: f32) -> f32;
+/// `x.tanh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftanh(x))`
+pub open spec fn ftanh32(x: f32) -> f32 { canon32(bb_tanh32(canon32(x))) }
+pub assume_specification[ f32::tanh ](x: f32) -> (o: f32) ensures canon32(o) == ftanh32(x);
+pub uninterp spec fn bb_asinh32(x: f32) -> f32;
+/// `x.asinh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fasinh(x))`
+pub open spec fn fasinh32(x: f32) -> f32 { canon32(bb_asinh32(canon32(x))) }
+pub assume_specification[ f32::asinh ](x: f32) -> (o: f32) ensures canon32(o) == fasinh32(x);
+pub uninterp spec fn bb_acosh32(x: f32) -> f32;
+/// `x.acosh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, facosh(x))`
+pub open spec fn facosh32(x: f32) -> f32 { canon32(bb_acosh32(canon32(x))) }
+pub assume_specification[ f32::acosh ](x: f32) -> (o: f32) ensures canon32(o) == facosh32(x);
+pub uninterp spec fn bb_atanh32(x: f32) -> f32;
+/// `x.atanh()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fatanh(x))`
+pub open spec fn fatanh32(x: f32) -> f32 { canon32(bb_atanh32(canon32(x))) }
+pub assume_specification[ f32::atanh ](x: f32) -> (o: f32) ensures canon32(o) == fatanh32(x);
+pub uninterp spec fn bb_cbrt32(x: f32) -> f32;
+/// `x.cbrt()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fcbrt(x))`
+pub open spec fn fcbrt32(x: f32) -> f32 { canon32(bb_cbrt32(canon32(x))) }
+pub assume_specification[ f32::cbrt ](x: f32) -> (o: f32) ensures canon32(o) == fcbrt32(x);
+pub uninterp spec fn bb_recip32(x: f32) -> f32;
+/// `x.recip()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, frecip(x))`
+pub open spec fn frecip32(x: f32) -> f32 { canon32(bb_recip32(canon32(x))) }
+pub assume_specification[ f32::recip ](x: f32) -> (o: f32) ensures canon32(o) == frecip32(x);
+pub uninterp spec fn bb_floor32(x: f32) -> f32;
+/// `x.floor()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ffloor(x))`
+pub open spec fn ffloor32(x: f32) -> f32 { canon32(bb_floor32(canon32(x))) }
+pub assume_specification[ f32::floor ](x: f32) -> (o: f32) ensures canon32(o) == ffloor32(x);
+pub uninterp spec fn bb_ceil32(x: f32) -> f32;
+/// `x.ceil()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fceil(x))`
+pub open spec fn fceil32(x: f32) -> f32 { canon32(bb_ceil32(canon32(x))) }
+pub assume_specification[ f32::ceil ](x: f32) -> (o: f32) ensures canon32(o) == fceil32(x);
+pub uninterp spec fn bb_round32(x: f32) -> f32;
+/// `x.round()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fround(x))`
+pub open spec fn fround32(x: f32) -> f32 { canon32(bb_round32(canon32(x))) }
+pub assume_specification[ f32::round ](x: f32) -> (o: f32) ensures canon32(o) == fround32(x);
+pub uninterp spec fn bb_round_ties_even32(x: f32) -> f32;
+/// `x.round_ties_even()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fround_ties_even(x))`
+pub open spec fn fround_ties_even32(x: f32) -> f32 { canon32(bb_round_ties_even32(canon32(x))) }
+pub assume_specification[ f32::round_ties_even ](x: f32) -> (o: f32) ensures canon32(o) == fround_ties_even32(x);
+pub uninterp spec fn bb_trunc32(x: f32) -> f32;
+/// `x.trunc()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ftrunc(x))`
+pub open spec fn ftrunc32(x: f32) -> f32 { canon32(bb_trunc32(canon32(x))) }
+pub assume_specification[ f32::trunc ](x: f32) -> (o: f32) ensures canon32(o) == ftrunc32(x);
+pub uninterp spec fn bb_fract32(x: f32) -> f32;
+/// `x.fract()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, ffract(x))`
+pub open spec fn ffract32(x: f32) -> f32 { canon32(bb_fract32(canon32(x))) }
+pub assume_specification[ f32::fract ](x: f32) -> (o: f32) ensures canon32(o) == ffract32(x);
+pub uninterp spec fn bb_signum32(x: f32) -> f32;
+/// `x.signum()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fsignum(x))`
+pub open spec fn fsignum32(x: f32) -> f32 { canon32(bb_signum32(canon32(x))) }
+pub assume_specification[ f32::signum ](x: f32) -> (o: f32) ensures canon32(o) == fsignum32(x);
+pub uninterp spec fn bb_to_degrees32(x: f32) -> f32;
+/// `x.to_degrees()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fto_degrees(x))`
+pub open spec fn fto_degrees32(x: f32) -> f32 { canon32(bb_to_degrees32(canon32(x))) }
+pub assume_specification[ f32::to_degrees ](x: f32) -> (o: f32) ensures canon32(o) == fto_degrees32(x);
+pub uninterp spec fn bb_to_radians32(x: f32) -> f32;
+/// `x.to_radians()` as a black box (canonical NaN, like `fadd`): use in contracts as `same(r, fto_radians(x))`
+pub open spec fn fto_radians32(x: f32) -> f32 { canon32(bb_to_radians32(canon32(x))) }
+pub assume_specification[ f32::to_radians ](x: f32) -> (o: f32) ensures canon32(o) == fto_radians32(x);
+pub uninterp spec fn bb_powf32(x: f32, y: f32) -> f32;
+pub open spec fn fpowf32(x: f32, y: f32) -> f32 { canon32(bb_powf32(canon32(x), canon32(y))) }
+pub assume_specification[ f32::powf ](x: f32, y: f32) -> (o: f32) ensures canon32(o) == fpowf32(x, y);
+pub uninterp spec fn bb_atan2_32(x: f32, y: f32) -> f32;
+pub open spec fn fatan2_32(x: f32, y: f32) -> f32 { canon32(bb_atan2_32(canon32(x), canon32(y))) }
+pub assume_specification[ f32::atan2 ](x: f32, y: f32) -> (o: f32) ensures canon32(o) == fatan2_32(x, y);
+pub uninterp spec fn bb_log32(x: f32, y: f32) -> f32;
+pub open spec fn flog32(x: f32, y: f32) -> f32 { canon32(bb_log32(canon32(x), canon32(y))) }
+pub assume_specification[ f32::log ](x: f32, y: f32) -> (o: f32) ensures canon32(o) == flog32(x, y);
+pub uninterp spec fn bb_rem_euclid32(x: f32, y: f32) -> f32;
+pub open spec fn frem_euclid32(x: f32, y: f32) -> f32 { canon32(bb_rem_euclid32(canon32(x), canon32(y))) }
+pub assume_specification[ f32::rem_euclid ](x: f32, y: f32) -> (o: f32) ensures canon32(o) == frem_euclid32(x, y);
+pub uninterp spec fn bb_div_euclid32(x: f32, y: f32) -> f32;
+pub open spec fn fdiv_euclid32(x: f32, y: f32) -> f32 { canon32(bb_div_euclid32(canon32(x), canon32(y))) }
+pub assume_specification[ f32::div_euclid ](x: f32, y: f32) -> (o: f32) ensures canon32(o) == fdiv_euclid32(x, y);
+pub uninterp spec fn bb_powi32(x: f32, n: i32) -> f32;
+pub open spec fn fpowi32(x: f32, n: i32) -> f32 { canon32(bb_powi32(canon32(x), n)) }
+pub assume_specification[ f32::powi ](x: f32, n: i32) -> (o: f32) ensures canon32(o) == fpowi32(x, n);
+
+/// `x.max(y)` / `x.min(y)`: the larger / smaller; a NaN argument is ignored (both NaN: NaN);
+/// equal values (only +0 and -0 differ) may return either argument.
+pub open spec fn res_max32(x: f32, y: f32, o: f32) -> bool {
+    if isnan32(x) && isnan32(y) { isnan32(o) }
+    else if isnan32(x) { o == y }
+    else if isnan32(y) { o == x }
+    else if cmp_lt32(x, y) { o == y }
+    else if cmp_lt32(y, x) { o == x }
+    else { o == x || o == y }
+}
+pub open spec fn res_min32(x: f32, y: f32, o: f32) -> bool {
+    if isnan32(x) && isnan32(y) { isnan32(o) }
+    else if isnan32(x) { o == y }
+    else if isnan32(y) { o == x }
+    else if cmp_lt32(x, y) { o == x }
+    else if cmp_lt32(y, x) { o == y }
+    else { o == x || o == y }
+}
+pub assume_specification[ f32::max ](x: f32, y: f32) -> (o: f32) ensures res_max32(x, y, o);
+pub assume_specification[ f32::min ](x: f32, y: f32) -> (o: f32) ensures res_min32(x, y, o);
 
 // ============================================================================ 4b. trusted: facts about binary32 numbers
 // Pure mathematics about the finite set of f32 values (no hardware involved).
