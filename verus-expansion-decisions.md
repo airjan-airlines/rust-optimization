@@ -14,7 +14,7 @@ Each section has a ★ on the option I'd pick, with the reason.
 
 ---
 
-## Status (updated 2026-12-16): your picks, and what is built
+## Status (updated 2026-12-22): your picks, and what is built
 
 Built on branch `verus-region` (`vopt region REPO --pkg P`), tested end to end on a small fixture crate **without the model** (the OpenAI account has no credits, so no live run yet):
 
@@ -29,7 +29,7 @@ Built on branch `verus-region` (`vopt region REPO --pkg P`), tested end to end o
 | E8 guards | **Built**: tests/benches/harness read-only; observable signatures fixed; public API frozen; contracts proved on the original and carried unchanged; spec fns they use frozen; reviewed std specs byte-identical. No review agent. |
 | E9-a: one agent | **Built** (one mini-swe-agent run per target, 150 steps by default). |
 | E10-a: survey picks targets | **Reused.** |
-| E6 floats | Later. |
+| E6 floats | **Built 2026-12-21** (branch `verus-floats`): an IEEE 754 model for f64 and f32 as a trusted Verus library, validated against the hardware. Bit-exact contracts by default; error-bound contracts with `--float-tolerance`. With `--bound-agent`, an independent agent writes the bounds from the original code of exactly the changed functions, after optimizing, and they are frozen. See `spike/float_model/README.md`. |
 
 **Soundness fix found while building (applies to the single-function mode too):** a contract like `final(self)@ == ...` only pins what the view keeps. If a type's view drops a field, a candidate could change that field unnoticed. Now `@` pins require a lossless view (`*self`, or a tuple of exactly all the fields), unless the type's layout changed (then every method of the type is checked). The `step_wave` result was not affected: its view was `*self`.
 

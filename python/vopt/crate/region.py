@@ -5,14 +5,19 @@ Two copies of the crate live under the run directory:
           contracts; Verus proves them on the original code (its erased code must equal the
           user's code). A harness (test-only) describes the workload.
   cand/   the CANDIDATE: created from repo/ when the lift check first passes ("freeze"); the
-          agent edits it freely.
+          agent edits it freely. With the bound agent (optimize-first) it is created at the
+          start instead: the agent optimizes plain Rust (`--phase draft`), the bound agent then
+          freezes contracts for the observable changed functions, and the lift follows.
 
 `vopt region-check RUN --phase lift|opt` runs the checks (the agent calls it; the orchestrator
 re-runs it before accepting anything):
-  lift: erasure (original code unchanged), bans + entry contracts, Verus, harness runs
+  draft: (optimize-first only) original unchanged, scope, output differences, benchmark
+  lift: erasure (original code unchanged), bans + entry contracts, frozen bounds, Verus,
+        harness runs
   opt:  boundary (vlab region-check: every changed fn unchanged code can observe keeps its
-        contract proved on the original), Verus on the candidate, same outputs as the original
-        on the harness inputs, benchmark original vs candidate (separate processes, alternating)
+        contract proved on the original), frozen scope (optimize-first), Verus on the candidate,
+        same outputs as the original on the harness inputs (or within proved float bounds),
+        benchmark original vs candidate (separate processes, alternating)
 """
 from __future__ import annotations
 

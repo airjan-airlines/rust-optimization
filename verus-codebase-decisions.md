@@ -6,7 +6,7 @@ Write anything else under **Your notes**. Then tell me "read the decisions file"
 
 ---
 
-## Status (updated 2026-12-16): what is built and what isn't
+## Status (updated 2026-12-22): what is built and what isn't
 
 | Decision you picked | Status |
 |---|---|
@@ -21,6 +21,7 @@ Write anything else under **Your notes**. Then tell me "read the decisions file"
 | rust-analyzer as a navigation tool | **Not built**; the agent uses ripgrep, sed and cargo. |
 | ripgrep | **Built.** |
 | B5: Python, OpenAI only | **Built** (`python/vopt`). Crate mode has the CLI and JSONL logs; streaming crate runs to the React UI is not built. |
+| Floats (not one of these decisions) | **Built 2026-12-21**: IEEE 754 model (f64, f32), bit-exact or error-bound contracts, bounds frozen by an independent agent. See `spike/float_model/README.md`. |
 | C: try all the targets plus one AI library | **Done**: rust-dos (gus, soundblaster, mt32, nuked-opl3), wie (core-arm, util), Firewheel, opool, qdrant. systemless was not surveyed (OpenAI spend limit). |
 
 **Claims re-checked against Verus (2026-12-16, `spike/verus_support/`):**
