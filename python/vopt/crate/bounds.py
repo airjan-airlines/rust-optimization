@@ -27,12 +27,14 @@ from . import ws
 
 MODEL_FILES = ("vopt_ieee64.rs", "vopt_ieee32.rs")
 
-BOUND_TASK = """You choose the CORRECTNESS CONTRACT for a float function, before anyone optimizes it.
+BOUND_TASK = """You choose the CORRECTNESS CONTRACT for float functions of package `{pkg}`.
 
-Another agent (the prover) will later rewrite function `{target}` in {file} of package `{pkg}`
-for speed and must PROVE, with Verus, that both the original and its rewrite satisfy the contract
-you write. It cannot change your contract. You are independent of it: pick the contract a careful
-user of this code would want, not one that is convenient for optimizing.
+Functions: {fns}
+Another agent (the prover) rewrites code for speed and must PROVE, with Verus, that both the
+original and its rewrite satisfy the contracts you write. It cannot change them, and you will
+not see its rewrite. You are independent of it: pick the contract a careful user of this code
+would want, not one that is convenient for optimizing. A rewrite that does not meet your
+contract is rejected, which is the right outcome when it breaks what callers need.
 
 You work in a throwaway copy of the ORIGINAL crate: {repo}. Read the code (and its callers, tests,
 docs) to understand how the function is used. Nothing you edit here is kept.
@@ -42,7 +44,8 @@ The vocabulary is the IEEE 754 model in {model64} (f64) and {model32} (f32; the 
 `rabs(r)` absolute value of a real, `U()` = 2^-53 unit roundoff, `MAXF()` largest finite float,
 `same(r, E)` bit-exact (fadd/fsub/fmul/fdiv/fsqrt/ffma are the exact IEEE results).
 
-Write, for each float-returning function that callers outside see (usually just `{target}`):
+Write a contract for each listed function that returns floats or writes floats through `&mut`
+(skip the others; their contracts are exact equalities written by the prover):
 - `requires`: the input domain (e.g. all inputs finite and small enough not to overflow:
   `fin(a)`, `rabs(fval(a)) <= MAXF() / (8 as real)`). Keep it as wide as callers need; every clause
   is reported as an assumption on callers. Use [] if no precondition is needed.
@@ -58,9 +61,9 @@ Write, for each float-returning function that callers outside see (usually just 
   Only spec code, using the model's names.
 
 Answer by submitting ONLY this JSON (no prose around it):
-{{"contracts": [{{"fn": "{target}", "requires": ["..."], "ensures": ["..."]}}],
+{{"contracts": [{{"fn": "<name>", "requires": ["..."], "ensures": ["..."]}}],
   "helpers": "...", "rationale": "one paragraph: domain, bound, and why"}}
-If `{target}` returns no floats, submit {{"contracts": [], "rationale": "no float outputs"}}.
+If none of them has float outputs, submit {{"contracts": [], "rationale": "no float outputs"}}.
 """
 
 
@@ -95,22 +98,44 @@ def validate(spec: dict) -> dict:
                 raise ValueError(f"`{c['fn']}`.{k} must be a list of non-empty strings")
         if not c["ensures"]:
             raise ValueError(f"`{c['fn']}` has no ensures clause")
-    if not isinstance(spec.get("helpers", ""), str):
+    h = spec.get("helpers", "")
+    if not (isinstance(h, str) or (isinstance(h, list) and all(isinstance(x, str) for x in h))):
         raise ValueError("`helpers` must be a string of Verus code")
     spec.setdefault("helpers", "")
     spec.setdefault("rationale", "")
     return spec
 
 
-def run_bound_agent(st: ws.State, model: str, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
-    """Ask an independent agent for the contract. It works in a throwaway copy of the original."""
+def helper_blocks(spec: dict) -> list[str]:
+    h = spec.get("helpers") or []
+    return [x for x in ([h] if isinstance(h, str) else h) if x.strip()]
+
+
+def _strip_harness(view: Path) -> None:
+    """The harness is the optimizing agent's code (its input generator hints at what it assumes):
+    the bound agent must not see it."""
+    for p in view.rglob("*.rs"):
+        if "target" in p.parts:
+            continue
+        s = p.read_text(errors="ignore")
+        i = s.find("// ---- vopt harness")
+        if i >= 0:
+            p.write_text(s[:i].rstrip() + "\n")
+
+
+def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
+    """Ask an independent agent for the contracts of `fns` ([(name, owner)]; default: the target).
+    It works in a throwaway copy of the ORIGINAL (no harness, no candidate)."""
     from .agent import run_agent
 
     view = Path(st.run_dir) / "bound-view"
     subprocess.run(["rsync", "-a", "--delete", "--exclude", "target", f"{st.repo}/", f"{view}/"], check=True)
+    _strip_harness(view)
     src = view / st.pkg_dir / "src"
+    fns = fns or [(st.target, None)]
+    listed = ", ".join(f"`{(o + '::') if o else ''}{n}`" for n, o in fns) + f" (start looking in {st.file})"
     task = BOUND_TASK.format(
-        target=st.target, file=st.file, pkg=st.pkg, repo=view,
+        fns=listed, pkg=st.pkg, repo=view,
         model64=src / "vopt_ieee64.rs", model32=src / "vopt_ieee32.rs",
     )
     r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=1800, cmd_timeout_s=600,
@@ -137,7 +162,7 @@ def _model_names(st: ws.State) -> set[str]:
 
 
 def _helper_names(spec: dict) -> set[str]:
-    return set(re.findall(r"\bfn\s+([A-Za-z_]\w*)", spec.get("helpers", "")))
+    return set(re.findall(r"\bfn\s+([A-Za-z_]\w*)", "\n".join(helper_blocks(spec))))
 
 
 def check(st: ws.State, spec: dict, lifted_contracts: list[dict], repo: Optional[Path] = None) -> list[str]:
@@ -163,16 +188,16 @@ def check(st: ws.State, spec: dict, lifted_contracts: list[dict], repo: Optional
                 problems.append(f"`{fn}`: frozen ensures clause missing or changed: `{e}`")
     texts = {p: p.read_text(errors="ignore") for p in (repo / st.pkg_dir).rglob("*.rs")
              if "target" not in p.parts and p.name not in MODEL_FILES and p.name not in ws.TRUSTED}
-    if spec.get("helpers", "").strip():
-        target_text = norm((repo / st.file).read_text(errors="ignore")) if (repo / st.file).exists() else ""
-        if norm(spec["helpers"]) not in target_text:
-            problems.append(f"the frozen helper spec fns must appear verbatim in {st.file} (inside its `verus!` block)")
+    target_text = norm((repo / st.file).read_text(errors="ignore")) if (repo / st.file).exists() else ""
+    for h in helper_blocks(spec):
+        if norm(h) not in target_text:
+            problems.append(f"the frozen helper spec fns must appear verbatim in {st.file} (inside its `verus!` block): {h.strip()[:120]}")
     # nothing may redefine a name the frozen contract relies on (a local `fn U()` would shadow the model's)
     used = set()
     for c in spec["contracts"]:
         for x in c["requires"] + c["ensures"]:
             used |= set(re.findall(r"[A-Za-z_]\w*", x))
-    used |= set(re.findall(r"[A-Za-z_]\w*", spec.get("helpers", "")))
+    used |= set(re.findall(r"[A-Za-z_]\w*", "\n".join(helper_blocks(spec))))
     helpers = _helper_names(spec)
     guarded = (used & _model_names(st)) | helpers
     for name in sorted(guarded):
@@ -193,7 +218,7 @@ def describe(spec: dict) -> str:
         lines += [f"        {x}," for x in c["requires"]]
         lines.append("    ensures")
         lines += [f"        {x}," for x in c["ensures"]]
-    if spec.get("helpers", "").strip():
+    for h in helper_blocks(spec):
         lines.append("  helper spec fns (paste VERBATIM inside the `verus!` block of the target's file):")
-        lines += ["    " + l for l in spec["helpers"].strip().splitlines()]
+        lines += ["    " + l for l in h.strip().splitlines()]
     return "\n".join(lines)

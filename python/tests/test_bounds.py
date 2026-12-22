@@ -63,3 +63,26 @@ def test_check_rejects_edited_helper(tmp_path):
 def test_entry_required(tmp_path):
     st = _crate(tmp_path, "")
     assert any("must be a lifted entry" in p for p in bounds.check(st, SPEC, []))
+
+
+def test_bound_view_has_no_harness(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text("pub fn f() {}\n// ---- vopt harness (test-only)\nfn vopt_pre() {}\n")
+    bounds._strip_harness(tmp_path)
+    assert "vopt_pre" not in (tmp_path / "src" / "lib.rs").read_text()
+
+
+def test_helpers_from_several_calls(tmp_path):
+    spec = dict(SPEC, helpers=[SPEC["helpers"], "pub open spec fn v(a: f64) -> real { fval(a) }"])
+    st = _crate(tmp_path, "")
+    problems = bounds.check(st, spec, _lifted(["ok(a)"], ["rabs(fval(r) - fval(a)) <= U() * w(a)"]))
+    assert any("verbatim" in p and "fn v" in p for p in problems)
+
+
+def test_draft_task_encourages_float_reordering():
+    from types import SimpleNamespace as S
+
+    from vopt.crate.prompts import draft_task
+
+    t = draft_task(S(pkg="p", pkg_dir=".", repo="/o", target="f", file="src/lib.rs"), "CHECK", "/c", "src/lib.rs")
+    assert "do not hold back for bit-exactness" in t and "CHECK --phase draft" in t

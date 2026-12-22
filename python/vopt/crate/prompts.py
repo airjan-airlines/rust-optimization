@@ -491,6 +491,68 @@ FROZEN = """
 """
 
 
+DRAFT_TASK = """You are optimizing real Rust code for speed. This is PHASE 1 of 2: write the fastest
+correct code. Proofs come in phase 2.
+
+Repository: two copies of package `{pkg}` (directory `{pkg_dir}`):
+- ORIGINAL: {orig}   (read-only, except the harness below)
+- CANDIDATE: {cand}  (a plain copy; you optimize here)
+Starting point: `{target}` in `{file}`. {idea}
+You may change any code in the CANDIDATE: several functions, new private helpers, private types.
+
+What happens next: the tool finds which functions you changed and which of those unchanged code
+can observe (`pub` functions, trait methods, functions called from unchanged code). An
+independent agent, which never sees your code, then writes a contract for each of those from the
+ORIGINAL code alone (for floats: an input domain and an error bound, or bit-exact), and the
+contract is frozen. In phase 2 you must prove, with Verus, that both the original and your code
+meet it.
+
+So: make the optimizations that fit the domain. For float code that includes reordering sums,
+several accumulators, `mul_add`, reassociation and SIMD-style restructuring: error bounds can be
+proved, so do not hold back for bit-exactness. Keep the result something a careful user would
+call correct. Prefer changes you could prove: keep the set of changed observable functions
+small, and keep the code structured so the proof can follow it.
+
+Steps:
+1. Fill in the harness at the end of `{harness_file}` in the ORIGINAL, between
+   `// vopt:harness:begin` and `// vopt:harness:end`:
+       type VoptIn = ...;   // Clone + Debug: everything one call of the workload needs
+       type VoptOut = ...;  // Debug: every observable result (return values, final state)
+       fn vopt_pre(x: &VoptIn) -> bool                       // inputs the code accepts
+       fn vopt_gen(rng: &mut VoptRng, realistic: bool) -> VoptIn
+           // realistic=true: like real use (sizes, value ranges), for the benchmark;
+           // false: edge cases. Only inputs real callers can produce.
+       fn vopt_run(x: &mut VoptIn) -> VoptOut               // calls the code through its public API
+   The check copies it into the CANDIDATE.
+2. Optimize in the CANDIDATE, one idea at a time. Run `{check} --phase draft`: it checks the
+   ORIGINAL is unchanged, shows the changed and observable functions, compares outputs on the
+   harness inputs (differences are expected for float reordering; anything else must match) and
+   measures the speedup. Keep a change only if it is faster and correct.
+
+Rules: no change to the crate's public API (no new or removed `pub` items, no changed `pub`
+signatures); tests, benchmarks and the harness are read-only in the CANDIDATE; do not write
+Verus specs yet.
+
+Submit a short summary: what you changed, why it is faster, the measured speedup, and how you
+would prove it. If nothing worthwhile is possible, submit `UNSUITABLE: <reason>`.
+"""
+
+PROVE_AFTER = """
+This is PHASE 2. The CANDIDATE already contains your optimized code from phase 1 (it exists
+before the lift check; the lift check keeps it). Lift the ORIGINAL with the frozen contracts,
+then wrap the CANDIDATE's changed code in `verus!` with the SAME contracts and prove it. You may
+still adjust the candidate's code. If the opt check says an observable function has no contract
+from the bound agent (you touched a new one), run `vopt region-bound {run_dir}`: the bound agent
+writes and freezes its contract (contracts already frozen never change; asking again does not
+re-roll them).
+"""
+
+
+def draft_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = "") -> str:
+    return DRAFT_TASK.format(pkg=st.pkg, pkg_dir=st.pkg_dir, orig=st.repo, cand=cand, target=st.target, file=st.file,
+                             idea=f"Survey idea: {idea}" if idea else "", harness_file=harness_file, check=check_cmd)
+
+
 def _frozen_rule(st) -> str:
     from .bounds import describe
     from .region import info
@@ -498,8 +560,13 @@ def _frozen_rule(st) -> str:
     fb = (info(st).get("frozenBounds") or {}) if getattr(st, "run_dir", None) else {}
     spec = fb.get("spec") or {}
     if not spec.get("contracts"):
+        if fb and info(st).get("boundOrder") == "optimize-first":
+            return PROVE_AFTER.format(run_dir=st.run_dir) + "No float contracts were needed: pin outputs exactly as usual.\n"
         return ""
-    return FROZEN.format(source=fb.get("source", "?"), contract=describe(spec), rationale=spec.get("rationale") or "(none)")
+    text = FROZEN.format(source=fb.get("source", "?"), contract=describe(spec), rationale=spec.get("rationale") or "(none)")
+    if info(st).get("boundOrder") == "optimize-first":
+        text += PROVE_AFTER.format(run_dir=st.run_dir)
+    return text
 
 
 def region_task(st, check_cmd: str, cand: str, harness_file: str, idea: str = "") -> str:

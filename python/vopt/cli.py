@@ -368,16 +368,40 @@ def region_short(e: dict) -> str:
 
 
 def cmd_region_check(a: argparse.Namespace) -> int:
-    from .crate.region import format_stages, lift_stages, opt_stages
+    from .crate.region import draft_stages, format_stages, lift_stages, opt_stages
     from .crate.ws import State
 
     st = State.load(Path(a.run_dir))
     if a.phase == "lift":
         res = lift_stages(st, quick=not a.full)
+    elif a.phase == "draft":
+        res = draft_stages(st, quick=not a.full, bench=not a.no_bench)
     else:
         res = opt_stages(st, quick=not a.full, bench=not a.no_bench)
     print(format_stages(res, a.phase))
     return 0 if res and all(r["ok"] for r in res) else 1
+
+
+def cmd_region_bound(a: argparse.Namespace) -> int:
+    """Ask the bound agent for contracts of observable changed functions it has not seen yet."""
+    import json as _json
+
+    from .crate.region import bound_scope, info
+    from .crate.ws import State
+
+    st = State.load(Path(a.run_dir))
+    d = info(st)
+    if d.get("boundOrder") != "optimize-first":
+        print("this run does not use the bound agent (optimize-first)")
+        return 1
+    r = bound_scope(st, d.get("boundModel") or DEFAULT_MODEL)
+    print(r.get("detail", ""))
+    for c in r.get("contracts", []):
+        print(_json.dumps(c, indent=1))
+    from .crate.bounds import describe
+
+    print("\nAll frozen contracts now:\n" + describe((info(st).get("frozenBounds") or {}).get("spec", {"contracts": []})))
+    return 0 if r.get("ok") else 1
 
 
 def cmd_crate_check(a: argparse.Namespace) -> int:
@@ -439,7 +463,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--allow-requires", action="store_true")
     rg.add_argument("--stress-runs", type=int, default=50, help="extra crate-test runs when the change touches atomic code")
     rg.add_argument("--float-tolerance", action="store_true", help="accept float error-bound contracts (results may differ from the original within a proved bound; each bound is listed in the result)")
-    rg.add_argument("--bound-agent", action="store_true", help="an independent agent fixes the float contract (domain + error bound) before the prover starts; the prover cannot change it")
+    rg.add_argument("--bound-agent", action="store_true", help="optimize first, then an independent agent (shown only the original code) fixes the float contracts of exactly the changed observable functions; they are frozen and both versions are proved against them")
     rg.add_argument("--bound-model", help="model for the bound agent (default: --model)")
     rg.add_argument("--float-bound-file", help="JSON file with the frozen float contract (a human chooses the bound instead of the bound agent)")
     rg.add_argument("--model", default=DEFAULT_MODEL)
@@ -448,10 +472,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.set_defaults(func=cmd_region)
     rc = sub.add_parser("region-check", help="(used by the region agent) run the region-mode checks")
     rc.add_argument("run_dir")
-    rc.add_argument("--phase", choices=["lift", "opt"], required=True)
+    rc.add_argument("--phase", choices=["lift", "opt", "draft"], required=True)
     rc.add_argument("--full", action="store_true")
     rc.add_argument("--no-bench", action="store_true")
     rc.set_defaults(func=cmd_region_check)
+    rb = sub.add_parser("region-bound", help="(used by the region agent) ask the bound agent to freeze contracts for newly changed observable functions")
+    rb.add_argument("run_dir")
+    rb.set_defaults(func=cmd_region_bound)
     cc = sub.add_parser("crate-check", help="(used by the lift agent) run the crate-mode checks")
     cc.add_argument("run_dir")
     cc.add_argument("--only", choices=["spec", "erasure", "verus", "equiv"])

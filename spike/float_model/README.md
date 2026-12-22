@@ -44,21 +44,40 @@ says only "it is a NaN", and `same(a, b)` treats any two NaNs as equal.
 ### Who chooses the bound
 
 By default the agent that optimizes also writes the bound it proves, so it could pick a loose
-one. Two modes fix the contract **before** that agent starts:
-- `--bound-agent` (model: `--bound-model`, default `--model`): an independent agent with its own
-  context reads a throwaway copy of the original crate and writes the contract as JSON: the input
-  domain (`requires`), the bound (`ensures`), helper spec fns, and a rationale.
-- `--float-bound-file spec.json`: a human writes the same JSON.
+one. Two modes take that choice away from it.
 
-The contract is stored in the run before the prover starts. The `frozen-bounds` lift stage then
-rejects a lifted original unless it has exactly the frozen `requires`, every frozen `ensures`
-clause and the helpers verbatim. It also rejects code that defines or imports another item with a
-name the contract uses (a local `fn U()` would quietly redefine the unit roundoff). The existing
-boundary check keeps the candidate's contract identical to the original's. If the original cannot
-be proved within the bound, the target fails; the prover cannot ask for a looser one. Tested
-without the LLM (`python/tests/test_bounds.py`, plus a fixture run): a looser bound, an extra
+**`--bound-agent`: optimize first, then an independent agent fixes the contracts.**
+1. Phase 1 (optimizing agent): plain-Rust changes in the candidate, no proofs. It is told to make
+   the optimizations that fit the domain, float reordering included. `region-check --phase draft`
+   checks the original is unchanged, finds the changed and observable functions, reports output
+   differences (information only) and benchmarks.
+2. If the candidate is not faster, stop; the bound agent is not called.
+3. The bound agent (`--bound-model`, default `--model`) gets exactly the observable changed
+   functions and a copy of the ORIGINAL crate with the harness removed. It never sees the
+   candidate or the optimizing agent's work. It writes each function's domain (`requires`) and
+   error bound or bit-exact contract (`ensures`), plus helpers and a rationale.
+4. Phase 2 (optimizing agent): lift the original with the frozen contracts and prove both versions.
+   If it changes another observable function, the check tells it to run `vopt region-bound`,
+   which asks the bound agent about that function only.
+
+A function's contract, once frozen, never changes during the run: asking again only covers
+functions the bound agent has not seen, so changing approach cannot re-roll a bound.
+
+**`--float-bound-file spec.json`: a human writes the contract in advance** (bound first).
+
+Either way, the `frozen-bounds` lift stage rejects a lifted original unless it has exactly the
+frozen `requires`, every frozen `ensures` clause and the helpers verbatim, and nothing in the
+crate redefines or imports another item named like one the contract uses (a local `fn U()` would
+quietly redefine the unit roundoff). The boundary check keeps the candidate's contract identical to
+the original's; with `--bound-agent`, every observable changed function must also have been through
+the bound agent. If the original cannot be proved within a bound, the target fails.
+
+Tested: unit tests in `python/tests/test_bounds.py`; on the `sum3` fixture a looser bound, an extra
 precondition, a redefined `U()`, an edited helper and a candidate that loosens its own copy are
-all rejected, and the honest lift plus `a + (b + c)` passes.
+rejected. Optimize-first, with the real bound agent (gpt-6-astra; the optimizing agent's part done
+by hand): the bound agent was asked about `sum3` only, froze `|a|+|b|+|c| <= MAXF/(1+U)` and a
+3U error bound, and both `(a+b)+c` and `a+(b+c)` were proved against it. Changing `midpoint` as well
+made the check ask for `region-bound`, which froze `midpoint` (bit-exact) and left `sum3` unchanged.
 
 ## Results
 

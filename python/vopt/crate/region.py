@@ -166,6 +166,24 @@ def _harness_block(src: str) -> Optional[tuple[int, int]]:
     return i, len(src)
 
 
+def sync_candidate(st: ws.State) -> None:
+    """Create the candidate copy (first time), or carry the harness (test-only, written in the
+    ORIGINAL) over to it."""
+    cd = cand_dir(st)
+    if not cd.exists():
+        subprocess.run(["rsync", "-a", "--exclude", "target", f"{st.repo}/", f"{cd}/"], check=True)
+        return
+    hf = harness_file(st)
+    a = st.path(hf).read_text()
+    b_path = cd / hf
+    b = b_path.read_text()
+    ra, rb = _harness_block(a), _harness_block(b)
+    if ra and rb:
+        b_path.write_text(b[: rb[0]] + a[ra[0] :])
+    elif ra and not rb:
+        b_path.write_text(b.rstrip() + "\n" + a[ra[0] :])
+
+
 def freeze(st: ws.State) -> dict:
     """The lift passed: create the candidate copy (first time), or carry the (possibly edited)
     harness and new specs over to it. Re-lifting later is fine: every contract the candidate
@@ -348,11 +366,28 @@ def opt_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_runs
         r = vlab(args, on_log=on_log, stop=stop, target_dir=Path(st.plain_target))
         if r.get("unchanged"):
             return {"ok": False, "detail": "the candidate's code is identical to the original (nothing to optimize yet)", **r}
+        fb = info(st).get("frozenBounds") or {}
+        if info(st).get("boundOrder") == "optimize-first":
+            missing = sorted({e["name"] for e in r.get("exposed", [])} - set(fb.get("covered", [])))
+            if missing:
+                # the contract of a newly observable function comes from the bound agent, not from you
+                msg = (f"FIRST run `vopt region-bound {st.run_dir}`: {', '.join(missing)} changed and is observable, so the "
+                       f"bound agent must write its contract; then lift it in the ORIGINAL with exactly that contract.")
+                return {**r, "ok": False, "detail": "\n".join([msg] + r.get("problems", []))}
         return {"detail": "\n".join(r.get("problems", [])), **r}
 
     def verus():
         r = vlab(["crate-verify", "--dir", str(cd), "--pkg", st.pkg], on_log=on_log, stop=stop, target_dir=Path(cv))
         return {"ok": r.get("verdict") == "proved", **r}
+
+    def frozen_scope():
+        fb = info(st).get("frozenBounds") or {}
+        b = next((x for x in out if x["stage"] == "boundary"), {})
+        missing = [e["name"] for e in b.get("exposed", []) if e["name"] not in fb.get("covered", [])]
+        if missing:
+            return {"ok": False, "detail": f"observable changed functions without a contract from the bound agent: {', '.join(missing)}. "
+                    f"Run `vopt region-bound {st.run_dir}` (the bound agent writes and freezes their contracts), then lift them with it."}
+        return {"ok": True}
 
     def equiv():
         n = 500 if quick else 5000
@@ -378,13 +413,125 @@ def opt_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_runs
     def bench_():
         return bench_pair(st, runs=bench_runs, on_log=on_log, stop=stop)
 
-    stages = [("boundary", boundary), ("verus", verus), ("equiv", equiv)]
+    stages = [("boundary", boundary)]
+    if info(st).get("boundOrder") == "optimize-first":
+        stages.append(("frozen-scope", frozen_scope))
+    stages += [("verus", verus), ("equiv", equiv)]
     if bench:
         stages.append(("bench", bench_))
     for name, fn in stages:
         if not add(name, fn):
             break
     return out
+
+
+# ------------------------------------------------------------------ optimize-first (bound agent after)
+
+
+def scope(st: ws.State, on_log=None, stop=None) -> dict:
+    """Which functions the candidate changed, and which of them unchanged code can observe (these
+    need contracts). Works before anything is lifted."""
+    r = vlab(["region-check", "--lifted", st.repo, "--cand", str(cand_dir(st)), "--pkg", st.pkg, "--pkg-dir", st.pkg_dir],
+             on_log=on_log, stop=stop, target_dir=Path(st.plain_target))
+    if r.get("error"):
+        return {"ok": False, "detail": str(r["error"])[-3000:]}
+    if r.get("unchanged"):
+        return {"ok": False, "detail": "the candidate's code is identical to the original (nothing to optimize yet)"}
+    return {"ok": True, "changed": r.get("changed", []), "exposed": r.get("exposed", []),
+            "detail": "changed: " + ", ".join(c["key"] for c in r.get("changed", [])) + "\nobservable (will need contracts): " + ", ".join(e["name"] for e in r.get("exposed", []))}
+
+
+def draft_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_runs: int = 1, on_log=None, stop=None) -> list[dict]:
+    """Phase 1 of optimize-first: plain-Rust candidate, no proofs yet. Checks the original is
+    untouched (except the harness), finds the scope, reports output differences (information:
+    the proof comes later, against a contract the bound agent writes) and measures the speedup."""
+    out: list[dict] = []
+    cp, _ = _targets(st)
+
+    def add(name, fn):
+        t0 = time.time()
+        try:
+            r = fn()
+        except Exception as e:  # noqa: BLE001
+            r = {"ok": False, "detail": f"{type(e).__name__}: {e}"}
+        out.append({"stage": name, "ms": int((time.time() - t0) * 1000), **r})
+        return out[-1]["ok"]
+
+    def erasure():
+        r = vlab(["crate-diff", "--dir", st.repo, "--pkg", st.pkg, "--baseline", st.baseline], on_log=on_log, stop=stop, target_dir=Path(st.plain_target))
+        if r.get("error"):
+            return {"ok": False, "detail": r["error"][-5000:]}
+        return {"ok": r["ok"], "detail": "the ORIGINAL's code must not change (only the harness is written there)\n" + "\n".join(x["msg"] for x in r.get("diffs", [])[:8]) if not r["ok"] else ""}
+
+    def sync():
+        sync_candidate(st)
+        return {"ok": True}
+
+    def outputs():
+        n = 500 if quick else 5000
+        op, cpth = Path(st.run_dir) / "draft_orig_dump.txt", Path(st.run_dir) / "draft_cand_dump.txt"
+        r = dump(Path(st.repo), st, st.plain_target, op, n, on_log, stop)
+        if not r["ok"]:
+            return {"ok": False, "detail": "original: " + str(r.get("detail"))}
+        r = dump(cand_dir(st), st, cp, cpth, n, on_log, stop)
+        if not r["ok"]:
+            return r
+        a, b = op.read_text().splitlines(), cpth.read_text().splitlines()
+        nd = sum(x != y for x, y in zip(a, b))
+        diff = _first_diff(op.read_text(), cpth.read_text())
+        return {"ok": True, "cases": n, "differing": nd,
+                "detail": (f"outputs differ in {nd} of {n} cases (fine for float reordering if the bound agent allows an error bound; "
+                           f"not fine for anything else):\n{diff}") if diff else "outputs identical"}
+
+    def bench_():
+        return bench_pair(st, runs=bench_runs, on_log=on_log, stop=stop)
+
+    stages = [("erasure", erasure), ("sync", sync), ("scope", lambda: scope(st, on_log, stop)), ("outputs", outputs)]
+    if bench:
+        stages.append(("bench", bench_))
+    for name, fn in stages:
+        if not add(name, fn):
+            break
+    return out
+
+
+def bound_scope(st: ws.State, model: str, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None, on_log=None) -> dict:
+    """Ask the bound agent for contracts of the observable changed functions it has not seen yet.
+    A function's contract, once frozen, is never re-asked: a new approach can only add functions."""
+    sc = scope(st, on_log, stop)
+    if not sc["ok"]:
+        return sc
+    d = info(st)
+    fb = d.get("frozenBounds") or {"source": f"independent bound agent ({model})", "spec": {"contracts": [], "helpers": [], "rationale": ""}, "covered": [], "calls": []}
+    fb.setdefault("covered", [])
+    fb.setdefault("calls", [])
+    new = []
+    for e in sc["exposed"]:
+        if e["name"] not in fb["covered"] and e["name"] not in [n["name"] for n in new]:
+            new.append(e)
+    if not new:
+        return {"ok": True, "detail": "every observable changed function already has a frozen contract", "new": []}
+    r = bounds.run_bound_agent(st, model, fns=[(e["name"], e.get("owner")) for e in new], steps=steps, effort=effort, on_step=on_step, stop=stop)
+    if "spec" not in r:
+        return {"ok": False, "detail": r.get("error") or "the bound agent gave no spec"}
+    names = {e["name"] for e in new}
+    got = [c for c in r["spec"]["contracts"] if c["fn"].rsplit("::", 1)[-1] in names]
+    dropped = [c["fn"] for c in r["spec"]["contracts"] if c not in got]
+    fb["spec"]["contracts"] += got
+    h = r["spec"].get("helpers") or ""
+    if h.strip():
+        fb["spec"]["helpers"] = (fb["spec"]["helpers"] if isinstance(fb["spec"]["helpers"], list) else [fb["spec"]["helpers"]] if fb["spec"]["helpers"] else []) + [h]
+    fb["covered"] += sorted(names)
+    fb["calls"].append({"at": time.time(), "fns": sorted(names), "contracts": got, "rationale": r["spec"].get("rationale", ""), "dropped": dropped, "agent": r.get("agent")})
+    fb["spec"]["rationale"] = "\n".join(f"[{', '.join(c['fns'])}] {c['rationale']}" for c in fb["calls"])
+    d["frozenBounds"] = fb
+    save_info(st, d)
+    if fb["spec"]["contracts"]:
+        st.float_tolerance = True
+        st.allow_requires = st.allow_requires or any(c["requires"] for c in fb["spec"]["contracts"])
+        st.save()
+    return {"ok": True, "new": sorted(names), "contracts": got, "dropped": dropped, "rationale": r["spec"].get("rationale", ""),
+            "detail": f"froze contracts for {', '.join(sorted(names))}" + (f" (ignored contracts for functions not asked about: {dropped})" if dropped else "")}
 
 
 def format_stages(res: list[dict], phase: str) -> str:
@@ -606,12 +753,17 @@ def make_run():
             st.save()
             append_harness(st)
             self.emit("target_started", target=st.target, file=st.file, why=t.get("why_hot"), idea=t.get("idea"))
-            if self.opts.get("boundAgent") or self.opts.get("boundFile"):
+            if self.opts.get("boundFile"):
                 fb = self._freeze_bounds(st)
                 if fb.get("error"):
                     res = {"target": st.target, "file": st.file, "lifted": False, "accepted": False, "reason": fb["error"]}
                     self.emit("target_finished", **res)
                     return res
+            elif self.opts.get("boundAgent"):
+                stopped = self._optimize_then_bound(st, t)
+                if stopped is not None:
+                    self.emit("target_finished", **stopped)
+                    return stopped
             check_cmd = f"{ROOT}/python/.venv/bin/vopt region-check {st.run_dir}"
             task = __import__("vopt.crate.prompts", fromlist=["region_task"]).region_task(st, check_cmd, str(cand_dir(st)), harness_file(st), t.get("idea", ""))
             self.emit("agent_started", role="region", target=st.target, file=st.file)
@@ -687,6 +839,49 @@ def make_run():
                 res["reason"] = "proved and faster, but the plain-Rust patch failed: " + str(fin.get("detail") or tests.get("summary", ""))[-600:]
             self.emit("target_finished", **{k: v for k, v in res.items() if k != "patch"}, patchLines=len((res.get("patch") or "").splitlines()))
             return res
+
+        def _optimize_then_bound(self, st: ws.State, t: dict) -> Optional[dict]:
+            """Optimize-first: the agent writes plain-Rust code; if it is faster, the bound agent
+            writes contracts for exactly the observable changed functions, from the original only.
+            Returns a finished result if the target stops here, else None (go on to the proofs)."""
+            from .prompts import draft_task
+
+            model = self.opts.get("boundModel") or self.opts["model"]
+            d = info(st)
+            d.update({"boundOrder": "optimize-first", "boundModel": model})
+            save_info(st, d)
+            sync_candidate(st)
+            check_cmd = f"{ROOT}/python/.venv/bin/vopt region-check {st.run_dir}"
+            self.emit("agent_started", role="optimize", target=st.target, file=st.file)
+            r = run_agent(
+                draft_task(st, check_cmd, str(cand_dir(st)), harness_file(st), t.get("idea", "")),
+                Path(st.repo), model=self.opts["model"], effort=self.opts.get("regionEffort", "high"),
+                step_limit=self.opts.get("draftSteps", 80), wall_s=self.opts.get("regionWallS", 3 * 3600), cmd_timeout_s=1800,
+                on_step=lambda e: self.emit("agent_step", role="optimize", target=st.target, **e), stop=self.stop,
+                trajectory=self.run_dir / f"optimize-{_slug(st.target)}.traj.json",
+            )
+            self.emit("agent_finished", role="optimize", target=st.target, exitStatus=r["exit_status"], steps=r["steps"], seconds=r["seconds"], submission=r["submission"][:2000], error=r.get("error"))
+            _check_agent(r)
+            base = {"target": st.target, "file": st.file, "lifted": False, "accepted": False, "optimizer": r["submission"][:1500]}
+            if r["submission"].startswith("UNSUITABLE"):
+                return {**base, "reason": r["submission"][:1000]}
+            draft = self.stage("draft-check", lambda: _all(draft_stages(st, bench_runs=self.opts.get("confirmRuns", 3), on_log=self.on_log("draft-check"), stop=self.stop)), target=st.target)
+            if not draft["ok"]:
+                return {**base, "reason": "draft checks failed: " + _first_failure(draft.get("stages", []))}
+            bench = next((x for x in draft["stages"] if x["stage"] == "bench"), {})
+            need = 1 + self.opts.get("minGainPct", 5) / 100
+            if bench.get("worst", 0) < need:
+                return {**base, "reason": f"not {round((need - 1) * 100)}% faster before proving (worst x{bench.get('worst')}); the bound agent was not called"}
+            self.emit("agent_started", role="bound", target=st.target, file=st.file, model=model)
+            b = self.stage("bound-agent", lambda: bound_scope(
+                st, model, steps=self.opts.get("boundSteps", 30), effort=self.opts.get("regionEffort", "high"),
+                on_step=lambda e: self.emit("agent_step", role="bound", target=st.target, **e), stop=self.stop, on_log=self.on_log("bound-agent")), target=st.target)
+            if not b.get("ok"):
+                return {**base, "reason": "bound agent: " + str(b.get("detail"))[:800]}
+            fb = info(st).get("frozenBounds") or {}
+            self.emit("bounds_frozen", target=st.target, source=fb.get("source"), contracts=b.get("contracts", []), helpers="\n".join(bounds.helper_blocks(fb.get("spec", {}))), rationale=b.get("rationale", ""))
+            st.__dict__.update(ws.State.load(Path(st.run_dir)).__dict__)  # bound_scope may enable tolerance/requires
+            return None
 
         def _freeze_bounds(self, st: ws.State) -> dict:
             """Fix the float contract before the prover starts (independent agent or a human's file)."""
