@@ -303,6 +303,7 @@ def cmd_region(a: argparse.Namespace) -> int:
         "boundAgent": a.bound_agent,
         "boundModel": a.bound_model,
         "boundFile": a.float_bound_file,
+        "regionMode": True,
     }
     run_id = new_run_id(f"region-{repo.name}-{a.pkg}")
     (RUNS / "crate").mkdir(parents=True, exist_ok=True)

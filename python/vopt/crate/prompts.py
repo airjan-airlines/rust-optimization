@@ -27,8 +27,12 @@ SUPPORT = """- Supported (tested on this Verus/vstd version): integer and bit op
   `.step_by()`, integer `.pow()`, `i64::rem_euclid` (but see reviewed std specs), `/` and `%` by a
   `NonZero`, `println!`/`format!`/any I/O.
 - Supported but you learn nothing about the value: atomic `load`/`fetch_*` results (another thread
-  may change them), float arithmetic (`x * y` twice is NOT provably equal: Rust leaves NaN bits
-  unspecified). Outputs that depend on these cannot be pinned by a spec.
+  may change them) unless the atomic trace model is used.
+- Floats (f64, f32) are supported through the crate's IEEE 754 model (`vopt_ieee64`/`vopt_ieee32`):
+  the same operations in the same order are provably equal (up to NaN payloads), casts and
+  `.sum()` are modeled, and library calls (`sqrt`, `exp`, `ln`, ...) in code that stays the same
+  are black boxes (equal inputs give equal outputs). Reordering float math needs an error-bound
+  contract, available only when the run allows float tolerance.
 """
 
 VERUS_FACTS = """Verus facts that matter here:
@@ -139,8 +143,8 @@ exactly the same outputs for every input. So a good target is:
    its callers with rg.
 2. LIFTABLE AS IS: its code (and every crate-local fn it calls) uses only what the Supported list
    below allows (integer/bit math, loops, iterator chains such as `zip`/`map`/`fold`/`enumerate`,
-   closures, trait-generic code, slices, Vec, Option, simple structs/enums). NOT: anything in the
-   NOT supported list, outputs that depend on float math or atomic loads, raw pointers, SIMD
+   closures, trait-generic code, slices, Vec, Option, simple structs/enums, float math). NOT:
+   anything in the NOT supported list, outputs that depend on atomic loads, raw pointers, SIMD
    intrinsics, I/O, and NO `#[cfg(...)]` anywhere in the target or its callees (the proof would
    only cover this machine's target arch/features).
 
@@ -153,9 +157,10 @@ exactly the same outputs for every input. So a good target is:
    branchless, data-dependent shifts, small table lookups that could be computed, or the reverse.
    Tiny one-line functions the compiler already optimizes perfectly are poor targets.
 5. TOTAL: works for every input of its types without panicking, or its panics are part of its
-   behavior (the lift cannot add preconditions).
-
+   behavior{requires_note}.
+{mode_note}{float_note}
 Look at the actual code (rg, sed -n). Free functions and inherent methods are both fine.
+An empty array ends the whole run: if nothing fits perfectly, still return the best candidates.
 {extra}
 Submit a JSON array (best first, at most {n} entries), nothing else:
 [{{"file": "path/relative/to/repo.rs", "fn": "name or Type::method", "why_hot": "...",
@@ -267,8 +272,32 @@ def cand_user(ctx: dict) -> str:
     return "\n".join(lines)
 
 
-def survey_task(st, n: int, extra: str = "") -> str:
-    return SURVEY_TASK.format(pkg=st.pkg, pkg_dir=st.pkg_dir, repo=st.repo, n=n, extra=extra, support=SUPPORT)
+SURVEY_REGION = """
+REGION MODE: the optimizer is not limited to the target. It may rewrite the target AND anything
+it calls, add helpers, and change data flow between functions; the proof is at the boundary (every
+changed function that unchanged code can call keeps its contract). So a target is a STARTING POINT:
+prefer entry points whose whole call tree has headroom (work repeated across calls, recomputed
+constants or tables, allocations, passes that can be fused, an O(n) or O(n^2) loop with a better
+algorithm), not just one tight leaf function. The "few callees" rule (3) does not apply.
+"""
+SURVEY_FLOAT = """
+FLOAT TOLERANCE IS ON: float outputs may differ from the original within an error bound that an
+independent agent fixes from the original code and that both versions are proved against. So float
+code is a GOOD target: sums and reductions (several accumulators, pairwise sums), polynomial and
+series evaluation (Horner, Estrin, fewer terms only if the bound allows), reassociation, `mul_add`,
+hoisting repeated `ln`/`exp`/`sqrt` work out of loops, cached constants. Prefer code where a real
+user of a statistics/numeric library spends time (pdf/cdf/sampling called per element, summary
+statistics over slices, special functions inside other functions).
+"""
+
+
+def survey_task(st, n: int, extra: str = "", region: bool = False) -> str:
+    return SURVEY_TASK.format(
+        pkg=st.pkg, pkg_dir=st.pkg_dir, repo=st.repo, n=n, extra=extra, support=SUPPORT,
+        requires_note=(" (a `requires` is allowed only if it holds at every real call site)" if getattr(st, "allow_requires", False) else " (the lift cannot add preconditions)"),
+        mode_note=SURVEY_REGION if region else "",
+        float_note=SURVEY_FLOAT if getattr(st, "float_tolerance", False) else "",
+    )
 
 
 NO_REQUIRES = "The target must have NO `requires` (its callers are outside Verus)."

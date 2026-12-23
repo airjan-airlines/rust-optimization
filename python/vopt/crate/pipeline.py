@@ -140,9 +140,9 @@ class CrateRun:
     def survey(self) -> list[dict]:
         n = self.opts.get("survey", 5)
         traj = self.run_dir / "survey.traj.json"
-        self.emit("agent_started", role="survey", task=P.survey_task(self.st, n)[:4000])
+        self.emit("agent_started", role="survey", task=P.survey_task(self.st, n, region=self.opts.get("regionMode", False))[:4000])
         r = run_agent(
-            P.survey_task(self.st, n, self.opts.get("surveyHint", "")),
+            P.survey_task(self.st, n, self.opts.get("surveyHint", ""), region=self.opts.get("regionMode", False)),
             Path(self.st.repo),
             model=self.opts["model"],
             effort=self.opts.get("surveyEffort", "medium"),
