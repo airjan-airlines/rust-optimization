@@ -113,7 +113,11 @@ def run_agent(
     stop: Optional[threading.Event] = None,
     trajectory: Optional[Path] = None,
 ) -> dict:
-    """Run the agent on `task` in `cwd`. Returns {exit_status, submission, steps, seconds}."""
+    """Run the agent on `task` in `cwd`. Returns {exit_status, submission, steps, seconds}.
+    A model named `cc/<model>` runs as a sandboxed Claude Code instance instead (see run_claude_code)."""
+    if model.startswith("cc/"):
+        return run_claude_code(task, cwd, model=model[3:], effort=effort, step_limit=step_limit, wall_s=wall_s,
+                               cmd_timeout_s=cmd_timeout_s, env=env, on_step=on_step, stop=stop, trajectory=trajectory)
     os.environ.setdefault("MSWEA_SILENT_STARTUP", "1")
     os.environ.setdefault("MSWEA_COST_TRACKING", "ignore_errors")
     from minisweagent.agents.default import DefaultAgent
@@ -192,3 +196,166 @@ def run_agent(
         "steps": agent.n_calls,
         "seconds": round(time.time() - t0, 1),
     }
+
+
+# ---------------------------------------------------------------------------- Claude Code backend
+
+CC_SYSTEM = SYSTEM.replace(
+    "You act by calling the `bash` tool, one command per call. Every command runs in a new\nshell in the crate's directory; use absolute paths or `cd dir && ...`.",
+    "You act with the Bash, Read, Edit, Write, Grep and Glob tools. Bash commands start in the\ncrate's directory; use absolute paths or `cd dir && ...`. You are sandboxed: there is no\nnetwork, and you can only write inside the run directory and the cargo target directory.",
+).replace("When the task is done, submit by CALLING THE bash TOOL", "When the task is done, submit by CALLING THE Bash TOOL")
+
+SECRET_ENV = re.compile(r"(API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)|^(OPENAI|GROQ|ANTHROPIC|AWS|GH_|GITHUB)", re.I)
+
+
+def _cc_env(env: Optional[dict], cmd_timeout_s: int) -> dict:
+    """The child's environment: ours (or the caller's) minus every secret."""
+    base = dict(env) if env else dict(os.environ)
+    out = {k: v for k, v in base.items() if not SECRET_ENV.search(k)}
+    ms = str(cmd_timeout_s * 1000)
+    out.update({"BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms, "CARGO_NET_OFFLINE": "true",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"})
+    return out
+
+
+def cc_write_dirs(cwd: Path) -> list[Path]:
+    """Where the agent may write: its run directory (cwd's parent: the scratch copy, candidate,
+    harness and check outputs live there) and the shared cargo target dirs."""
+    from .ws import WORK
+    return [cwd.resolve().parent, (WORK / ".crate-target").resolve()]
+
+
+def cc_settings(write_dirs: list[Path], cmd_timeout_s: int) -> dict:
+    root = Path(__file__).resolve().parents[3]
+    edits = [f"Edit(/{d}/**)" for d in write_dirs]  # `//abs/path` = absolute path in a rule
+    secrets = [f"Read(/{root}/.env)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/**)", "Read(~/.netrc)"]
+    return {
+        "sandbox": {
+            "enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+            "network": {"allowedDomains": []},
+        },
+        "permissions": {
+            "defaultMode": "dontAsk",
+            "allow": ["Read", "Grep", "Glob", "Bash", *edits],
+            "deny": ["WebFetch", "WebSearch", *secrets],
+            "additionalDirectories": [str(d) for d in write_dirs],
+        },
+        "env": {"BASH_DEFAULT_TIMEOUT_MS": str(cmd_timeout_s * 1000), "BASH_MAX_TIMEOUT_MS": str(cmd_timeout_s * 1000)},
+    }
+
+
+CC_FATAL = re.compile(r"usage limit|limit reached|rate.?limit|not logged in|please run /login|invalid api key|credit balance", re.I)
+
+
+def run_claude_code(
+    task: str,
+    cwd: Path,
+    *,
+    model: str,
+    effort: str = "high",
+    step_limit: int = 60,
+    wall_s: int = 3600,
+    cmd_timeout_s: int = 900,
+    env: Optional[dict] = None,
+    on_step: Callable[[dict], None] = lambda e: None,
+    stop: Optional[threading.Event] = None,
+    trajectory: Optional[Path] = None,
+) -> dict:
+    """Run headless Claude Code (`claude -p`, the user's Claude login, no API credits) on `task`
+    in `cwd`, isolated like the API agent but tighter: OS sandbox for Bash (no network, writes
+    only in cc_write_dirs), Edit/Write only there, no user settings/MCP/plugins/CLAUDE.md/web
+    tools, no saved session, secrets removed from the environment. Steps (tool calls) and wall
+    time are enforced here. Same submission convention as the API agent."""
+    import json
+    import subprocess
+    import tempfile
+
+    write_dirs = cc_write_dirs(cwd)
+    t0 = time.time()
+    with tempfile.TemporaryDirectory(prefix="vopt-cc-") as td:
+        sp, mp = Path(td) / "settings.json", Path(td) / "mcp.json"
+        sp.write_text(json.dumps(cc_settings(write_dirs, cmd_timeout_s)))
+        mp.write_text('{"mcpServers": {}}')
+        cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+               "--setting-sources", "", "--settings", str(sp), "--strict-mcp-config", "--mcp-config", str(mp),
+               "--tools", "Bash,Read,Edit,Write,Grep,Glob", "--permission-mode", "dontAsk",
+               "--system-prompt", CC_SYSTEM, "--model", model, "--effort", effort,
+               *sum((["--add-dir", str(d)] for d in write_dirs), [])]
+        p = subprocess.Popen(cmd, cwd=str(cwd), env=_cc_env(env, cmd_timeout_s), stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        p.stdin.write(task)
+        p.stdin.close()
+        killer_reason: list[str] = []
+
+        def watchdog():
+            while p.poll() is None:
+                if stop is not None and stop.is_set():
+                    killer_reason.append("Stopped")
+                elif time.time() - t0 > wall_s:
+                    killer_reason.append("LimitsExceeded: wall time")
+                if killer_reason:
+                    p.terminate()
+                    return
+                time.sleep(1)
+
+        threading.Thread(target=watchdog, daemon=True).start()
+        steps, submission, final, err = 0, None, None, None
+        traj = open(trajectory, "w") if trajectory else None
+        try:
+            for line in p.stdout:
+                if traj:
+                    traj.write(line)
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("type") == "assistant":
+                    content = d.get("message", {}).get("content") or []
+                    thought = "\n".join(c.get("text", "") or c.get("thinking", "") for c in content if c.get("type") in ("text", "thinking"))[:4000]
+                    for c in content:
+                        if c.get("type") != "tool_use":
+                            continue
+                        steps += 1
+                        inp = c.get("input") or {}
+                        shown = inp.get("command") or json.dumps(inp)
+                        on_step({"kind": "action", "step": steps, "thought": thought, "command": f"[{c.get('name')}] {shown}"[:6000]})
+                        m = SUBMIT_RE.search(inp.get("command") or "")
+                        if m:
+                            submission = m.group(1) + "\n"
+                    if submission is not None:
+                        p.terminate()
+                        break
+                    if steps >= step_limit:
+                        killer_reason.append("LimitsExceeded: step limit")
+                        p.terminate()
+                        break
+                elif d.get("type") == "user":
+                    for c in d.get("message", {}).get("content") or []:
+                        if isinstance(c, dict) and c.get("type") == "tool_result":
+                            out = c.get("content")
+                            if isinstance(out, list):
+                                out = "\n".join(x.get("text", "") for x in out if isinstance(x, dict))
+                            on_step({"kind": "observation", "step": steps, "output": str(out)[-3000:]})
+                elif d.get("type") == "result":
+                    final = d
+        finally:
+            if traj:
+                traj.close()
+            try:
+                p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        stderr = (p.stderr.read() or "")[-2000:]
+    if submission is not None:
+        status = "Submitted"
+    elif killer_reason:
+        status = killer_reason[0].split(":")[0]
+        err = killer_reason[0]
+    else:
+        status = "NoSubmission"
+        text = str((final or {}).get("result") or "") + "\n" + stderr
+        err = text[-2000:]
+        if final is None or final.get("is_error") or CC_FATAL.search(text):
+            status = "ClaudeCodeError"
+    return {"exit_status": status, "submission": (submission or "").strip(), "error": err, "steps": steps,
+            "seconds": round(time.time() - t0, 1)}

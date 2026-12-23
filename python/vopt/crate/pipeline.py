@@ -468,7 +468,7 @@ class CrateRun:
 # ------------------------------------------------------------------ helpers
 
 
-FATAL_AGENT = re.compile(r"spend limit|no credits remaining|insufficient_quota|AuthenticationError|PermissionDenied|invalid api key|api key has expired|\b401\b|\b403\b", re.I)
+FATAL_AGENT = re.compile(r"spend limit|usage limit|limit reached|not logged in|please run /login|no credits remaining|insufficient_quota|AuthenticationError|PermissionDenied|invalid api key|api key has expired|\b401\b|\b403\b", re.I)
 
 
 class FatalAPIError(RuntimeError):
