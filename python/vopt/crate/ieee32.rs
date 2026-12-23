@@ -242,6 +242,23 @@ pub assume_specification[ f32::sqrt ](x: f32) -> (o: f32) ensures sqrt_ensures32
 pub assume_specification[ f32::mul_add ](a: f32, b: f32, c: f32) -> (o: f32) ensures fma_ensures32(a, b, c, o);
 pub assume_specification[ f32::abs ](x: f32) -> (o: f32) ensures abs_ensures32(x, o);
 
+// Classification, bits and constants: std defines each by the bit pattern (IEEE 754-2019 §5.7.2,
+// §3.4; the constants' bit patterns are fixed by their documented values). NAN only promises a NaN.
+pub assume_specification[ f32::is_nan ](x: f32) -> (b: bool) ensures b == isnan32(x);
+pub assume_specification[ f32::is_infinite ](x: f32) -> (b: bool) ensures b == isinf32(x);
+pub assume_specification[ f32::is_finite ](x: f32) -> (b: bool) ensures b == fin32(x);
+pub assume_specification[ f32::is_sign_negative ](x: f32) -> (b: bool) ensures b == neg32(x);
+pub assume_specification[ f32::is_sign_positive ](x: f32) -> (b: bool) ensures b == !neg32(x);
+pub assume_specification[ f32::to_bits ](x: f32) -> (b: u32) ensures b == x.to_bits_spec();
+pub assume_specification[ f32::INFINITY ] -> (r: f32) ensures r.to_bits_spec() == 0x7F80_0000u32;
+pub assume_specification[ f32::NEG_INFINITY ] -> (r: f32) ensures r.to_bits_spec() == 0xFF80_0000u32;
+pub assume_specification[ f32::NAN ] -> (r: f32) ensures isnan32(r);
+pub assume_specification[ f32::MAX ] -> (r: f32) ensures r.to_bits_spec() == 0x7F7F_FFFFu32;
+pub assume_specification[ f32::MIN ] -> (r: f32) ensures r.to_bits_spec() == 0xFF7F_FFFFu32;
+pub assume_specification[ f32::MIN_POSITIVE ] -> (r: f32) ensures r.to_bits_spec() == 0x0080_0000u32;
+pub assume_specification[ f32::EPSILON ] -> (r: f32) ensures r.to_bits_spec() == 0x3400_0000u32;
+
+
 #[verifier::external_body]
 pub broadcast proof fn ax_add32(x: f32, y: f32, o: f32) requires #[trigger] add_ensures::<f32>(x, y, o) ensures res_add32(x, y, o) {}
 #[verifier::external_body]

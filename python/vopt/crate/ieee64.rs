@@ -238,6 +238,23 @@ pub assume_specification[ f64::sqrt ](x: f64) -> (o: f64) ensures sqrt_ensures(x
 pub assume_specification[ f64::mul_add ](a: f64, b: f64, c: f64) -> (o: f64) ensures fma_ensures(a, b, c, o);
 pub assume_specification[ f64::abs ](x: f64) -> (o: f64) ensures abs_ensures(x, o);
 
+// Classification, bits and constants: std defines each by the bit pattern (IEEE 754-2019 §5.7.2,
+// §3.4; the constants' bit patterns are fixed by their documented values). NAN only promises a NaN.
+pub assume_specification[ f64::is_nan ](x: f64) -> (b: bool) ensures b == isnan(x);
+pub assume_specification[ f64::is_infinite ](x: f64) -> (b: bool) ensures b == isinf(x);
+pub assume_specification[ f64::is_finite ](x: f64) -> (b: bool) ensures b == fin(x);
+pub assume_specification[ f64::is_sign_negative ](x: f64) -> (b: bool) ensures b == neg(x);
+pub assume_specification[ f64::is_sign_positive ](x: f64) -> (b: bool) ensures b == !neg(x);
+pub assume_specification[ f64::to_bits ](x: f64) -> (b: u64) ensures b == x.to_bits_spec();
+pub assume_specification[ f64::INFINITY ] -> (r: f64) ensures r.to_bits_spec() == 0x7ff0_0000_0000_0000u64;
+pub assume_specification[ f64::NEG_INFINITY ] -> (r: f64) ensures r.to_bits_spec() == 0xfff0_0000_0000_0000u64;
+pub assume_specification[ f64::NAN ] -> (r: f64) ensures isnan(r);
+pub assume_specification[ f64::MAX ] -> (r: f64) ensures r.to_bits_spec() == 0x7fef_ffff_ffff_ffffu64;
+pub assume_specification[ f64::MIN ] -> (r: f64) ensures r.to_bits_spec() == 0xffef_ffff_ffff_ffffu64;
+pub assume_specification[ f64::MIN_POSITIVE ] -> (r: f64) ensures r.to_bits_spec() == 0x0010_0000_0000_0000u64;
+pub assume_specification[ f64::EPSILON ] -> (r: f64) ensures r.to_bits_spec() == 0x3cb0_0000_0000_0000u64;
+
+
 #[verifier::external_body]
 pub broadcast proof fn ax_add(x: f64, y: f64, o: f64) requires #[trigger] add_ensures::<f64>(x, y, o) ensures res_add(x, y, o) {}
 #[verifier::external_body]
