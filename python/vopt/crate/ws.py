@@ -277,7 +277,10 @@ def std_spec_names() -> list[str]:
     """Function paths the reviewed std spec file specifies, e.g. `i64::rem_euclid`."""
     import re as _re
 
-    return [f"{t}::{m}" for t, m in _re.findall(r"assume_specification\[<(\w+)>::(\w+)\]", STD_SPECS.read_text())]
+    text = STD_SPECS.read_text()
+    plain = [f"{t}::{m}" for t, m in _re.findall(r"assume_specification\[<(\w+)>::(\w+)\]", text)]
+    generic = [f"{t}::{m}" for t, m in _re.findall(r"assume_specification<[^\[]*>\[\s*(\w+)::<[^>]*>::(\w+)\s*\]", text)]
+    return plain + generic
 
 
 ATOMIC_TRACE = Path(__file__).with_name("atomic_trace.rs")
