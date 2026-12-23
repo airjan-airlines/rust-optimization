@@ -23,9 +23,11 @@ from .vlab import ensure_vlab, kani_versions
 
 def load_dotenv(path: Path) -> None:
     """Minimal .env loader (KEY=VALUE lines); never overrides variables already set."""
-    if not path.exists():
+    try:
+        text = path.read_text()
+    except OSError:  # missing, or denied (agents run sandboxed without access to secrets)
         return
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

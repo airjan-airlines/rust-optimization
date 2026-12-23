@@ -168,7 +168,7 @@ def check_file(st: ws.State, path: Path) -> list[str]:
     return pin_problems(spec, (view if view.exists() else Path(st.repo)) / st.pkg_dir)
 
 
-def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
+def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps: int = 80, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
     """Ask an independent agent for the contracts of `fns` ([(name, owner)]; default: the target).
     It works in a throwaway copy of the ORIGINAL (no harness, no candidate)."""
     from .agent import run_agent
@@ -188,7 +188,7 @@ def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps:
     )
     out = {"model": model}
     for attempt in range(2):
-        r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=1800, cmd_timeout_s=600,
+        r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=3600, cmd_timeout_s=600,
                       on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / f"bound-agent{'' if attempt == 0 else '-retry'}.traj.json")
         out["agent" if attempt == 0 else "retry"] = {k: r.get(k) for k in ("exit_status", "steps", "seconds", "error")}
         answer = r.get("submission") or ""

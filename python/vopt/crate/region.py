@@ -500,7 +500,7 @@ def draft_stages(st: ws.State, quick: bool = False, bench: bool = True, bench_ru
     return out
 
 
-def bound_scope(st: ws.State, model: str, steps: int = 30, effort: str = "high", on_step=lambda e: None, stop=None, on_log=None) -> dict:
+def bound_scope(st: ws.State, model: str, steps: int = 80, effort: str = "high", on_step=lambda e: None, stop=None, on_log=None) -> dict:
     """Ask the bound agent for contracts of the observable changed functions it has not seen yet.
     A function's contract, once frozen, is never re-asked: a new approach can only add functions."""
     sc = scope(st, on_log, stop)
@@ -879,7 +879,7 @@ def make_run():
                 return {**base, "reason": f"not {round((need - 1) * 100)}% faster before proving (worst x{bench.get('worst')}); the bound agent was not called"}
             self.emit("agent_started", role="bound", target=st.target, file=st.file, model=model)
             b = self.stage("bound-agent", lambda: bound_scope(
-                st, model, steps=self.opts.get("boundSteps", 30), effort=self.opts.get("regionEffort", "high"),
+                st, model, steps=self.opts.get("boundSteps", 80), effort=self.opts.get("regionEffort", "high"),
                 on_step=lambda e: self.emit("agent_step", role="bound", target=st.target, **e), stop=self.stop, on_log=self.on_log("bound-agent")), target=st.target)
             if not b.get("ok"):
                 return {**base, "reason": "bound agent: " + str(b.get("detail"))[:800]}
@@ -897,7 +897,7 @@ def make_run():
                 model = self.opts.get("boundModel") or self.opts["model"]
                 self.emit("agent_started", role="bound", target=st.target, file=st.file, model=model)
                 r = self.stage("bound-agent", lambda: {"ok": True, **bounds.run_bound_agent(
-                    st, model, steps=self.opts.get("boundSteps", 30), effort=self.opts.get("regionEffort", "high"),
+                    st, model, steps=self.opts.get("boundSteps", 80), effort=self.opts.get("regionEffort", "high"),
                     on_step=lambda e: self.emit("agent_step", role="bound", target=st.target, **e), stop=self.stop)}, target=st.target)
                 if r.get("error") or "spec" not in r:
                     return {"error": r.get("error") or "the bound agent gave no spec"}

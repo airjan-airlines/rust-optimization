@@ -25,3 +25,13 @@ def test_cc_settings_sandboxed_and_scoped(tmp_path):
     assert all(a.startswith("Edit(//") for a in perms["allow"] if a.startswith("Edit"))
     assert {"WebFetch", "WebSearch"} <= set(perms["deny"])
     assert any(d.endswith("/.env)") for d in perms["deny"])
+
+
+def test_load_dotenv_tolerates_denied_file(tmp_path, monkeypatch):
+    from vopt.cli import load_dotenv
+    p = tmp_path / ".env"
+    p.write_text("VOPT_TEST_X=1\n")
+    p.chmod(0)
+    monkeypatch.delenv("VOPT_TEST_X", raising=False)
+    load_dotenv(p)  # must not raise (sandboxed agents cannot read .env)
+    load_dotenv(tmp_path / "missing.env")
