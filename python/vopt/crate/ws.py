@@ -229,9 +229,10 @@ def add_vstd(manifest: Path, root_manifest: Path, vstd_path: Optional[str]) -> N
 ROOT_IMPORT = "#[allow(unused_imports)]\nuse vstd::prelude::*; // vopt: Verus needs the crate root to import vstd\n"
 
 
-def import_vstd(lib_rs: Path) -> None:
+def import_vstd(lib_rs: Path, edition: str = "2021") -> None:
     """Verus requires the crate root to import vstd. Insert it after the inner attributes and
-    inner doc comments (a `use` item does not change the compiled code)."""
+    inner doc comments (a `use` item does not change the compiled code). Edition 2015 crates
+    also need `extern crate vstd;`, since extern-prelude paths only exist from 2018 on."""
     s = lib_rs.read_text()
     if "use vstd::prelude::*; // vopt" in s:
         return
@@ -262,6 +263,10 @@ def import_vstd(lib_rs: Path) -> None:
             continue
         break
     lines.insert(i, ROOT_IMPORT)
+    if edition == "2015":
+        lines.insert(i, "extern crate vstd; // vopt: edition 2015 has no extern prelude\n")
+        if not re.search(r"^\s*extern\s+crate\s+core\s*;|^\s*#!\[no_std\]", s, re.M):
+            lines.insert(i, "extern crate core; // vopt: Verus's macros name ::core\n")
     lib_rs.write_text("".join(lines))
 
 
@@ -281,6 +286,18 @@ IEEE32 = Path(__file__).with_name("ieee32.rs")  # generated from ieee64.rs by ge
 TRUSTED = {"vopt_std_specs.rs": STD_SPECS, "vopt_atomic.rs": ATOMIC_TRACE, "vopt_ieee64.rs": IEEE64, "vopt_ieee32.rs": IEEE32}
 
 
+# the trusted modules use `unsafe` inside Verus's macros and skip docs; crate-level lint levels
+# like `#![deny(unsafe_code, missing_docs)]` must not reject them
+MOD_ALLOW = "#[allow(unused, unsafe_code, missing_docs, unreachable_pub, missing_debug_implementations, unused_qualifications, unused_results, elided_lifetimes_in_paths, clippy::all, warnings)]"
+
+
+def relax_forbid(s: str) -> str:
+    """`#![forbid(...)]` cannot be overridden by the trusted modules' `allow`; downgrade it to
+    `deny` in the verification copy only. The final patch is spliced item by item into the
+    user's pristine files, so their `forbid` stays (and still rejects unsafe candidates)."""
+    return re.sub(r"^(\s*)#!\[forbid\(", r"\1#![deny(", s, flags=re.M)
+
+
 def install_std_specs(lib_rs: Path) -> None:
     """Copy the reviewed std specs, atomic wrappers and IEEE float model into the crate as
     `mod vopt_std_specs` / `mod vopt_atomic` / `mod vopt_ieee64` / `mod vopt_ieee32` (before the erasure snapshot, so
@@ -291,14 +308,14 @@ def install_std_specs(lib_rs: Path) -> None:
     shutil.copy2(IEEE32, lib_rs.parent / "vopt_ieee32.rs")
     s = lib_rs.read_text()
     if "mod vopt_std_specs;" not in s:
-        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + MOD_ALLOW + "\nmod vopt_std_specs; // vopt: reviewed std specs (trusted)\n", 1)
     if "mod vopt_atomic;" not in s:
-        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_atomic; // vopt: traced atomic wrappers (trusted)\n", 1)
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + MOD_ALLOW + "\npub(crate) mod vopt_atomic; // vopt: traced atomic wrappers (trusted)\n", 1)
     if "mod vopt_ieee32;" not in s:
-        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_ieee32; // vopt: IEEE 754 f32 model (trusted)\n", 1)
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + MOD_ALLOW + "\npub(crate) mod vopt_ieee32; // vopt: IEEE 754 f32 model (trusted)\n", 1)
     if "mod vopt_ieee64;" not in s:
-        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + "#[allow(unused)]\npub(crate) mod vopt_ieee64; // vopt: IEEE 754 f64 model (trusted)\n", 1)
-    lib_rs.write_text(s)
+        s = s.replace(ROOT_IMPORT, ROOT_IMPORT + MOD_ALLOW + "\npub(crate) mod vopt_ieee64; // vopt: IEEE 754 f64 model (trusted)\n", 1)
+    lib_rs.write_text(relax_forbid(s))
 
 
 def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = None, allow_requires: bool = False, float_tolerance: bool = False) -> State:
@@ -320,10 +337,13 @@ def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = N
     tc = toolchain()
     (repo / "rust-toolchain.toml").write_text(f'[toolchain]\nchannel = "{tc.rsplit("-", 4)[0] if tc.count("-") >= 4 else tc}"\n')
     add_vstd(manifest, root_manifest, vstd_path)
+    for m in {manifest, root_manifest}:
+        if m.exists():  # `[lints] unsafe_code = "forbid"` would reject the trusted modules
+            m.write_text(re.sub(r'^(\s*[\w.-]+\s*=\s*(?:\{[^}\n]*level\s*=\s*)?)"forbid"', r'\1"deny"', m.read_text(), flags=re.M))
     lib = next((t for t in pk["targets"] if "lib" in t["kind"] or "rlib" in t["kind"]), None)
     if lib is None:
         raise RuntimeError(f"package `{pkg}` has no library target")
-    import_vstd(Path(lib["src_path"]))
+    import_vstd(Path(lib["src_path"]), pk.get("edition", "2021"))
     install_std_specs(Path(lib["src_path"]))
     st = State(
         repo_src=str(repo_src),
