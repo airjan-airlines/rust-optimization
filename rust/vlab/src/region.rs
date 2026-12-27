@@ -1211,6 +1211,47 @@ impl syn::visit_mut::VisitMut for DropEmpty {
         b.stmts.retain(|s| !matches!(s, syn::Stmt::Expr(syn::Expr::Block(eb), _) if eb.block.stmts.is_empty() && eb.label.is_none() && eb.attrs.is_empty()));
         syn::visit_mut::visit_block_mut(self, b);
     }
+    fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+        syn::visit_mut::visit_expr_mut(self, e);
+        if let Some(m) = unexpand_vec(e) {
+            *e = m;
+        }
+    }
+}
+
+/// Path of a call's callee as `a::b::c` (leading `::` dropped), if it is a plain path.
+fn call_path(e: &syn::Expr) -> Option<(String, &syn::punctuated::Punctuated<syn::Expr, syn::token::Comma>)> {
+    let syn::Expr::Call(c) = e else { return None };
+    let syn::Expr::Path(p) = &*c.func else { return None };
+    let segs = p.path.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>().join("::");
+    Some((segs, &c.args))
+}
+
+/// The code is printed from the macro-expanded crate, so `vec!` shows up as its expansion,
+/// which does not compile in a normal crate (`::alloc` needs `extern crate alloc`). Print the
+/// macro again: `from_elem(x, n)` -> `vec![x; n]`, `<[_]>::into_vec(box_new([a, b]))` ->
+/// `vec![a, b]`, `::alloc::vec::Vec::new()` -> `Vec::new()`.
+fn unexpand_vec(e: &syn::Expr) -> Option<syn::Expr> {
+    let (path, args) = call_path(e)?;
+    let mac = |toks: proc_macro2::TokenStream| syn::parse2::<syn::Expr>(quote::quote!(vec![#toks])).ok();
+    match path.as_str() {
+        "alloc::vec::from_elem" | "std::vec::from_elem" if args.len() == 2 => {
+            let (x, n) = (&args[0], &args[1]);
+            mac(quote::quote!(#x; #n))
+        }
+        "alloc::vec::Vec::new" | "std::vec::Vec::new" if args.is_empty() => syn::parse2(quote::quote!(Vec::new())).ok(),
+        "into_vec" if args.len() == 1 => {
+            // `<[_]>::into_vec(...)`: the path has a `<[_]>` qself, so only `into_vec` is left
+            let inner = match call_path(&args[0]) {
+                Some((p, a)) if (p.ends_with("box_new") || p.ends_with("Box::new")) && a.len() == 1 => a[0].clone(),
+                _ => return None,
+            };
+            let syn::Expr::Array(arr) = inner else { return None };
+            let elems = &arr.elems;
+            mac(quote::quote!(#elems))
+        }
+        _ => None,
+    }
 }
 
 fn print_item(it: &syn::Item) -> String {
@@ -1484,9 +1525,10 @@ pub fn splice(pristine: &Path, lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &
                     placed.insert(a);
                 }
             } else {
+                // key "a::b::fn name": the module is everything before the last `::` of the
+                // part before the name ("a::b::"; "" for the crate root)
                 let mod_of = |k: &str| -> String {
-                    let kind_at = k.rfind(" ").and_then(|i| k[..i].rfind(' ').map(|_| i)).unwrap_or(0);
-                    let pre = &k[..kind_at];
+                    let pre = &k[..k.rfind(' ').unwrap_or(0)];
                     match pre.rfind("::") {
                         Some(i) => pre[..i + 2].to_string(),
                         None => String::new(),
