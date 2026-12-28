@@ -144,6 +144,16 @@ def cand_dir(st: ws.State) -> Path:
     return Path(st.run_dir) / "cand"
 
 
+def _drop_build_dirs(tdir: Path) -> None:
+    """Free disk after a target: cargo `target/` dirs that agents or tests left inside the copies
+    are build caches only (every result we keep is in tdir's json, dumps and patches)."""
+    for sub in ("repo", "cand", "test-copy", "final"):
+        for name in ("target", ".stacked-target"):
+            d = tdir / sub / name
+            if d.is_dir() and ((d / "release").exists() or (d / "debug").exists()):
+                shutil.rmtree(d, ignore_errors=True)
+
+
 def _targets(st: ws.State) -> tuple[str, str]:
     shared = Path(st.plain_target).parent
     return str(shared / "cand-plain"), str(shared / "cand-verus")
@@ -736,7 +746,10 @@ def make_run():
                     if not self.setup():
                         summary["targets"].append({"target": t.get("fn"), "file": t.get("file"), "lifted": False, "reason": "setup failed"})
                         continue
-                    summary["targets"].append(self.run_target(t))
+                    try:
+                        summary["targets"].append(self.run_target(t))
+                    finally:
+                        _drop_build_dirs(self.run_dir)
                 status = "improved" if any(x.get("accepted") for x in summary["targets"]) else "no_improvement"
             except Exception as e:  # noqa: BLE001
                 self.emit("run_error", error=f"{type(e).__name__}: {e}")

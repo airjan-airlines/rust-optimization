@@ -328,7 +328,7 @@ def create(repo_src: Path, pkg: str, run_dir: Path, vstd_path: Optional[str] = N
     run_dir.mkdir(parents=True, exist_ok=True)
     repo = run_dir / "repo"
     subprocess.run(
-        ["rsync", "-a", "--exclude", "target", "--exclude", ".git", "--exclude", "node_modules", f"{repo_src}/", f"{repo}/"],
+        ["rsync", "-a", "--exclude", "target", "--exclude", ".stacked-target", "--exclude", ".git", "--exclude", "node_modules", f"{repo_src}/", f"{repo}/"],
         check=True,
     )
     meta = json.loads(

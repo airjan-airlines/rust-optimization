@@ -257,6 +257,26 @@ pub assume_specification[ f32::MAX ] -> (r: f32) ensures r.to_bits_spec() == 0x7
 pub assume_specification[ f32::MIN ] -> (r: f32) ensures r.to_bits_spec() == 0xFF7F_FFFFu32;
 pub assume_specification[ f32::MIN_POSITIVE ] -> (r: f32) ensures r.to_bits_spec() == 0x0080_0000u32;
 pub assume_specification[ f32::EPSILON ] -> (r: f32) ensures r.to_bits_spec() == 0x3400_0000u32;
+// The mathematical constants in core::f32::consts, each the documented value rounded to nearest.
+pub assume_specification[ core::f32::consts::E ] -> (r: f32) ensures r.to_bits_spec() == 0x402D_F854u32;
+pub assume_specification[ core::f32::consts::FRAC_1_PI ] -> (r: f32) ensures r.to_bits_spec() == 0x3EA2_F983u32;
+pub assume_specification[ core::f32::consts::FRAC_1_SQRT_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3F35_04F3u32;
+pub assume_specification[ core::f32::consts::FRAC_2_PI ] -> (r: f32) ensures r.to_bits_spec() == 0x3F22_F983u32;
+pub assume_specification[ core::f32::consts::FRAC_2_SQRT_PI ] -> (r: f32) ensures r.to_bits_spec() == 0x3F90_6EBBu32;
+pub assume_specification[ core::f32::consts::FRAC_PI_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3FC9_0FDBu32;
+pub assume_specification[ core::f32::consts::FRAC_PI_3 ] -> (r: f32) ensures r.to_bits_spec() == 0x3F86_0A92u32;
+pub assume_specification[ core::f32::consts::FRAC_PI_4 ] -> (r: f32) ensures r.to_bits_spec() == 0x3F49_0FDBu32;
+pub assume_specification[ core::f32::consts::FRAC_PI_6 ] -> (r: f32) ensures r.to_bits_spec() == 0x3F06_0A92u32;
+pub assume_specification[ core::f32::consts::FRAC_PI_8 ] -> (r: f32) ensures r.to_bits_spec() == 0x3EC9_0FDBu32;
+pub assume_specification[ core::f32::consts::LN_10 ] -> (r: f32) ensures r.to_bits_spec() == 0x4013_5D8Eu32;
+pub assume_specification[ core::f32::consts::LN_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3F31_7218u32;
+pub assume_specification[ core::f32::consts::LOG10_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3E9A_209Bu32;
+pub assume_specification[ core::f32::consts::LOG10_E ] -> (r: f32) ensures r.to_bits_spec() == 0x3EDE_5BD9u32;
+pub assume_specification[ core::f32::consts::LOG2_10 ] -> (r: f32) ensures r.to_bits_spec() == 0x4054_9A78u32;
+pub assume_specification[ core::f32::consts::LOG2_E ] -> (r: f32) ensures r.to_bits_spec() == 0x3FB8_AA3Bu32;
+pub assume_specification[ core::f32::consts::PI ] -> (r: f32) ensures r.to_bits_spec() == 0x4049_0FDBu32;
+pub assume_specification[ core::f32::consts::SQRT_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3FB5_04F3u32;
+pub assume_specification[ core::f32::consts::TAU ] -> (r: f32) ensures r.to_bits_spec() == 0x40C9_0FDBu32;
 
 
 #[verifier::external_body]

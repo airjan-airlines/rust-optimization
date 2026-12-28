@@ -253,6 +253,26 @@ pub assume_specification[ f64::MAX ] -> (r: f64) ensures r.to_bits_spec() == 0x7
 pub assume_specification[ f64::MIN ] -> (r: f64) ensures r.to_bits_spec() == 0xffef_ffff_ffff_ffffu64;
 pub assume_specification[ f64::MIN_POSITIVE ] -> (r: f64) ensures r.to_bits_spec() == 0x0010_0000_0000_0000u64;
 pub assume_specification[ f64::EPSILON ] -> (r: f64) ensures r.to_bits_spec() == 0x3cb0_0000_0000_0000u64;
+// The mathematical constants in core::f64::consts, each the documented value rounded to nearest.
+pub assume_specification[ core::f64::consts::E ] -> (r: f64) ensures r.to_bits_spec() == 0x4005_bf0a_8b14_5769u64;
+pub assume_specification[ core::f64::consts::FRAC_1_PI ] -> (r: f64) ensures r.to_bits_spec() == 0x3fd4_5f30_6dc9_c883u64;
+pub assume_specification[ core::f64::consts::FRAC_1_SQRT_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fe6_a09e_667f_3bcdu64;
+pub assume_specification[ core::f64::consts::FRAC_2_PI ] -> (r: f64) ensures r.to_bits_spec() == 0x3fe4_5f30_6dc9_c883u64;
+pub assume_specification[ core::f64::consts::FRAC_2_SQRT_PI ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff2_0dd7_5042_9b6du64;
+pub assume_specification[ core::f64::consts::FRAC_PI_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff9_21fb_5444_2d18u64;
+pub assume_specification[ core::f64::consts::FRAC_PI_3 ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff0_c152_382d_7366u64;
+pub assume_specification[ core::f64::consts::FRAC_PI_4 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fe9_21fb_5444_2d18u64;
+pub assume_specification[ core::f64::consts::FRAC_PI_6 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fe0_c152_382d_7366u64;
+pub assume_specification[ core::f64::consts::FRAC_PI_8 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fd9_21fb_5444_2d18u64;
+pub assume_specification[ core::f64::consts::LN_10 ] -> (r: f64) ensures r.to_bits_spec() == 0x4002_6bb1_bbb5_5516u64;
+pub assume_specification[ core::f64::consts::LN_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fe6_2e42_fefa_39efu64;
+pub assume_specification[ core::f64::consts::LOG10_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3fd3_4413_509f_79ffu64;
+pub assume_specification[ core::f64::consts::LOG10_E ] -> (r: f64) ensures r.to_bits_spec() == 0x3fdb_cb7b_1526_e50eu64;
+pub assume_specification[ core::f64::consts::LOG2_10 ] -> (r: f64) ensures r.to_bits_spec() == 0x400a_934f_0979_a371u64;
+pub assume_specification[ core::f64::consts::LOG2_E ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff7_1547_652b_82feu64;
+pub assume_specification[ core::f64::consts::PI ] -> (r: f64) ensures r.to_bits_spec() == 0x4009_21fb_5444_2d18u64;
+pub assume_specification[ core::f64::consts::SQRT_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff6_a09e_667f_3bcdu64;
+pub assume_specification[ core::f64::consts::TAU ] -> (r: f64) ensures r.to_bits_spec() == 0x4019_21fb_5444_2d18u64;
 
 
 #[verifier::external_body]

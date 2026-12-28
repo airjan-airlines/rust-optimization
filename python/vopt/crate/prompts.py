@@ -34,7 +34,8 @@ SUPPORT = """- Supported (tested on this Verus/vstd version): integer and bit op
   are black boxes (equal inputs give equal outputs). Reordering float math needs an error-bound
   contract, available only when the run allows float tolerance. `is_nan`/`is_finite`/
   `is_infinite`/`is_sign_*`/`to_bits` and the constants `INFINITY`, `NEG_INFINITY`, `NAN`, `MAX`,
-  `MIN`, `MIN_POSITIVE`, `EPSILON` are modeled.
+  `MIN`, `MIN_POSITIVE`, `EPSILON` and the `f64::consts`/`f32::consts` values (`PI`, `E`, `LN_2`,
+  `SQRT_2`, ...) are modeled.
 - Float limits (vstd cannot model these; code that needs them cannot be proved): arithmetic on a
   float reference (`x + &y`, `acc * z + val` with `val: &f64`; `x + *y` is fine), and contracts
   over a generic `T: IntoIterator` (no sequence view; target the slice or scalar function it

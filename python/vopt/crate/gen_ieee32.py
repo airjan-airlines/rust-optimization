@@ -29,6 +29,25 @@ LITERALS = {
     "0xffef_ffff_ffff_ffffu64": "0xFF7F_FFFFu32",  # MIN
     "0x0010_0000_0000_0000u64": "0x0080_0000u32",  # MIN_POSITIVE (smallest normal)
     "0x3cb0_0000_0000_0000u64": "0x3400_0000u32",  # EPSILON (2^-52 -> 2^-23)
+    "0x4005_bf0a_8b14_5769u64": "0x402D_F854u32",  # consts::E
+    "0x3fd4_5f30_6dc9_c883u64": "0x3EA2_F983u32",  # consts::FRAC_1_PI
+    "0x3fe6_a09e_667f_3bcdu64": "0x3F35_04F3u32",  # consts::FRAC_1_SQRT_2
+    "0x3fe4_5f30_6dc9_c883u64": "0x3F22_F983u32",  # consts::FRAC_2_PI
+    "0x3ff2_0dd7_5042_9b6du64": "0x3F90_6EBBu32",  # consts::FRAC_2_SQRT_PI
+    "0x3ff9_21fb_5444_2d18u64": "0x3FC9_0FDBu32",  # consts::FRAC_PI_2
+    "0x3ff0_c152_382d_7366u64": "0x3F86_0A92u32",  # consts::FRAC_PI_3
+    "0x3fe9_21fb_5444_2d18u64": "0x3F49_0FDBu32",  # consts::FRAC_PI_4
+    "0x3fe0_c152_382d_7366u64": "0x3F06_0A92u32",  # consts::FRAC_PI_6
+    "0x3fd9_21fb_5444_2d18u64": "0x3EC9_0FDBu32",  # consts::FRAC_PI_8
+    "0x4002_6bb1_bbb5_5516u64": "0x4013_5D8Eu32",  # consts::LN_10
+    "0x3fe6_2e42_fefa_39efu64": "0x3F31_7218u32",  # consts::LN_2
+    "0x3fd3_4413_509f_79ffu64": "0x3E9A_209Bu32",  # consts::LOG10_2
+    "0x3fdb_cb7b_1526_e50eu64": "0x3EDE_5BD9u32",  # consts::LOG10_E
+    "0x400a_934f_0979_a371u64": "0x4054_9A78u32",  # consts::LOG2_10
+    "0x3ff7_1547_652b_82feu64": "0x3FB8_AA3Bu32",  # consts::LOG2_E
+    "0x4009_21fb_5444_2d18u64": "0x4049_0FDBu32",  # consts::PI
+    "0x3ff6_a09e_667f_3bcdu64": "0x3FB5_04F3u32",  # consts::SQRT_2
+    "0x4019_21fb_5444_2d18u64": "0x40C9_0FDBu32",  # consts::TAU
     "0x4000_0000_0000_0000u64": "0x4000_0000u32",  # 2.0
     "0x3FE0_0000_0000_0000u64": "0x3F00_0000u32",  # 0.5
     "0x3FF0_0000_0000_0000u64": "0x3F80_0000u32",  # 1.0
