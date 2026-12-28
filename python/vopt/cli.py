@@ -316,11 +316,14 @@ def cmd_region(a: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: run.stop.set())
     targets = None
-    if a.target:
+    if a.target or a.resume_draft:
         targets = []
-        for t in a.target:
+        for t in a.target or []:
             f, _, fn = t.partition(":")
             targets.append({"file": f, "fn": fn, "idea": a.idea or ""})
+        for d in a.resume_draft or []:
+            sd = json.loads((Path(d) / "state.json").read_text())
+            targets.append({"file": sd["file"], "fn": sd["target"], "idea": "", "draft": str(Path(d).resolve())})
     summary = run.run(targets)
     slim = {**summary, "targets": [{k: v for k, v in t.items() if k != "patch"} for t in summary.get("targets", [])]}
     print("\n" + json.dumps(slim, indent=2)[:8000])
@@ -498,6 +501,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--pkg", required=True)
     rg.add_argument("--target", action="append", help="FILE:FN starting point (repeatable); default: survey")
     rg.add_argument("--idea", help="optional hint for the agent")
+    rg.add_argument("--resume-draft", action="append", help="an earlier run's target dir (tN): reuse its optimizer draft instead of calling the optimizer; needs --bound-agent")
     rg.add_argument("--survey", type=int, default=3)
     rg.add_argument("--survey-hint")
     rg.add_argument("--max-targets", type=int, default=1)

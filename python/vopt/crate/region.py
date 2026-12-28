@@ -154,6 +154,40 @@ def _drop_build_dirs(tdir: Path) -> None:
                 shutil.rmtree(d, ignore_errors=True)
 
 
+def load_draft(st: ws.State, old: Path) -> dict:
+    """Resume from a draft an earlier run's optimizer wrote (no new agent call). The draft must
+    have been made on exactly this source tree; it then goes through every check from scratch."""
+    res = lambda err="", sub="": {"exit_status": "resumed", "steps": 0, "seconds": 0, "submission": sub, "error": err}
+    try:
+        ost = json.loads((old / "state.json").read_text())
+        oinfo = json.loads((old / "region.json").read_text())
+    except (OSError, ValueError) as e:
+        return res(f"resume: cannot read {old}: {e}")
+    if (ost.get("target"), ost.get("file")) != (st.target, st.file):
+        return res(f"resume: {old} is for {ost.get('file')}:{ost.get('target')}")
+    hf = oinfo.get("harnessFile") or st.file
+    diff = subprocess.run(["diff", "-rq", "--exclude", "target", f"{old}/repo/src", f"{st.repo}/src"], capture_output=True, text=True).stdout.split("\n")
+    other = [d for d in diff if d.strip() and d != f"Files {old}/repo/{hf} and {st.repo}/{hf} differ"]
+    if other:
+        return res("resume: the draft was made on a different source tree: " + "; ".join(other)[:500])
+    shutil.copy2(old / "repo" / hf, st.path(hf))
+    d = info(st)
+    d.update({k: oinfo[k] for k in ("harnessFile", "entries") if k in oinfo})
+    save_info(st, d)
+    cd = cand_dir(st)
+    if cd.exists():
+        shutil.rmtree(cd)
+    subprocess.run(["rsync", "-a", "--exclude", "target", f"{old}/cand/", f"{cd}/"], check=True)
+    sub = ""
+    try:
+        for t in json.loads((old.parent / "summary.json").read_text()).get("targets", []):
+            if t.get("target") == st.target:
+                sub = t.get("optimizer") or ""
+    except (OSError, ValueError):
+        pass
+    return res(sub=sub or f"(resumed draft from {old})")
+
+
 def _targets(st: ws.State) -> tuple[str, str]:
     shared = Path(st.plain_target).parent
     return str(shared / "cand-plain"), str(shared / "cand-verus")
@@ -870,16 +904,24 @@ def make_run():
             save_info(st, d)
             sync_candidate(st)
             check_cmd = f"{ROOT}/python/.venv/bin/vopt region-check {st.run_dir}"
-            self.emit("agent_started", role="optimize", target=st.target, file=st.file)
-            r = run_agent(
-                draft_task(st, check_cmd, str(cand_dir(st)), harness_file(st), t.get("idea", "")),
-                Path(st.repo), model=self.opts["model"], effort=self.opts.get("regionEffort", "high"),
-                step_limit=self.opts.get("draftSteps", 80), wall_s=self.opts.get("regionWallS", 3 * 3600), cmd_timeout_s=1800,
-                on_step=lambda e: self.emit("agent_step", role="optimize", target=st.target, **e), stop=self.stop,
-                trajectory=self.run_dir / f"optimize-{_slug(st.target)}.traj.json",
-            )
-            self.emit("agent_finished", role="optimize", target=st.target, exitStatus=r["exit_status"], steps=r["steps"], seconds=r["seconds"], submission=r["submission"][:2000], error=r.get("error"))
-            _check_agent(r)
+            if t.get("draft"):
+                r = load_draft(st, Path(t["draft"]))
+                self.emit("agent_finished", role="optimize", target=st.target, exitStatus="resumed", steps=0, seconds=0, submission=r["submission"][:2000], error=r.get("error"))
+            else:
+                r = None
+            if r is None:
+                self.emit("agent_started", role="optimize", target=st.target, file=st.file)
+                r = run_agent(
+                    draft_task(st, check_cmd, str(cand_dir(st)), harness_file(st), t.get("idea", "")),
+                    Path(st.repo), model=self.opts["model"], effort=self.opts.get("regionEffort", "high"),
+                    step_limit=self.opts.get("draftSteps", 80), wall_s=self.opts.get("regionWallS", 3 * 3600), cmd_timeout_s=1800,
+                    on_step=lambda e: self.emit("agent_step", role="optimize", target=st.target, **e), stop=self.stop,
+                    trajectory=self.run_dir / f"optimize-{_slug(st.target)}.traj.json",
+                )
+                self.emit("agent_finished", role="optimize", target=st.target, exitStatus=r["exit_status"], steps=r["steps"], seconds=r["seconds"], submission=r["submission"][:2000], error=r.get("error"))
+                _check_agent(r)
+            if r.get("error") and r.get("exit_status") == "resumed":
+                return {"target": st.target, "file": st.file, "lifted": False, "accepted": False, "reason": r["error"]}
             base = {"target": st.target, "file": st.file, "lifted": False, "accepted": False, "optimizer": r["submission"][:1500]}
             if r["submission"].startswith("UNSUITABLE"):
                 return {**base, "reason": r["submission"][:1000]}
