@@ -112,12 +112,15 @@ def run_agent(
     on_step: Callable[[dict], None] = lambda e: None,
     stop: Optional[threading.Event] = None,
     trajectory: Optional[Path] = None,
+    deny_read: Optional[list] = None,
 ) -> dict:
     """Run the agent on `task` in `cwd`. Returns {exit_status, submission, steps, seconds}.
+    `deny_read`: path globs the agent must not read (enforced only on the Claude Code backend).
     A model named `cc/<model>` runs as a sandboxed Claude Code instance instead (see run_claude_code)."""
     if model.startswith("cc/"):
         return run_claude_code(task, cwd, model=model[3:], effort=effort, step_limit=step_limit, wall_s=wall_s,
-                               cmd_timeout_s=cmd_timeout_s, env=env, on_step=on_step, stop=stop, trajectory=trajectory)
+                               cmd_timeout_s=cmd_timeout_s, env=env, on_step=on_step, stop=stop, trajectory=trajectory,
+                               deny_read=deny_read)
     os.environ.setdefault("MSWEA_SILENT_STARTUP", "1")
     os.environ.setdefault("MSWEA_COST_TRACKING", "ignore_errors")
     from minisweagent.agents.default import DefaultAgent
@@ -225,10 +228,11 @@ def cc_write_dirs(cwd: Path) -> list[Path]:
     return [cwd.resolve().parent, (WORK / ".crate-target").resolve()]
 
 
-def cc_settings(write_dirs: list[Path], cmd_timeout_s: int) -> dict:
+def cc_settings(write_dirs: list[Path], cmd_timeout_s: int, deny_read: Optional[list] = None) -> dict:
     root = Path(__file__).resolve().parents[3]
     edits = [f"Edit(/{d}/**)" for d in write_dirs]  # `//abs/path` = absolute path in a rule
     secrets = [f"Read(/{root}/.env)", "Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(~/.config/gh/**)", "Read(~/.netrc)"]
+    secrets += [f"Read(/{g})" for g in deny_read or []]  # the sandbox applies Read denies to Bash too
     return {
         "sandbox": {
             "enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
@@ -260,6 +264,7 @@ def run_claude_code(
     on_step: Callable[[dict], None] = lambda e: None,
     stop: Optional[threading.Event] = None,
     trajectory: Optional[Path] = None,
+    deny_read: Optional[list] = None,
 ) -> dict:
     """Run headless Claude Code (`claude -p`, the user's Claude login, no API credits) on `task`
     in `cwd`, isolated like the API agent but tighter: OS sandbox for Bash (no network, writes
@@ -274,7 +279,7 @@ def run_claude_code(
     t0 = time.time()
     with tempfile.TemporaryDirectory(prefix="vopt-cc-") as td:
         sp, mp = Path(td) / "settings.json", Path(td) / "mcp.json"
-        sp.write_text(json.dumps(cc_settings(write_dirs, cmd_timeout_s)))
+        sp.write_text(json.dumps(cc_settings(write_dirs, cmd_timeout_s, deny_read)))
         mp.write_text('{"mcpServers": {}}')
         cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
                "--setting-sources", "", "--settings", str(sp), "--strict-mcp-config", "--mcp-config", str(mp),

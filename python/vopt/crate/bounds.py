@@ -168,6 +168,17 @@ def check_file(st: ws.State, path: Path) -> list[str]:
     return pin_problems(spec, (view if view.exists() else Path(st.repo)) / st.pkg_dir)
 
 
+def bound_deny_read() -> list[str]:
+    """What the bound agent must not see: any candidate, harness, output dump, patch, optimizer
+    transcript or log, in this run or any other, and this repo's git history (commit messages
+    quote results). It reads the original in bound-view and the tool's own source."""
+    from ..paths import ROOT
+    from .ws import WORK
+    runs = f"{WORK.resolve()}/crate-runs"
+    return [f"{runs}/**/{p}" for p in ("cand/**", "repo/**", "final/**", "test-copy/**", "*dump*", "*.traj.json", "region.patch", "summary.json")] + [
+        f"{ROOT.resolve()}/runs/**", f"{WORK.resolve()}/targets/**", f"{ROOT.resolve()}/.git/**"]
+
+
 def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps: int = 80, effort: str = "high", on_step=lambda e: None, stop=None) -> dict:
     """Ask an independent agent for the contracts of `fns` ([(name, owner)]; default: the target).
     It works in a throwaway copy of the ORIGINAL (no harness, no candidate)."""
@@ -189,7 +200,8 @@ def run_bound_agent(st: ws.State, model: str, fns: Optional[list] = None, steps:
     out = {"model": model}
     for attempt in range(2):
         r = run_agent(task, view, model=model, effort=effort, step_limit=steps, wall_s=3600, cmd_timeout_s=600,
-                      on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / f"bound-agent{'' if attempt == 0 else '-retry'}.traj.json")
+                      on_step=on_step, stop=stop, trajectory=Path(st.run_dir) / f"bound-agent{'' if attempt == 0 else '-retry'}.traj.json",
+                      deny_read=bound_deny_read())
         out["agent" if attempt == 0 else "retry"] = {k: r.get(k) for k in ("exit_status", "steps", "seconds", "error")}
         answer = r.get("submission") or ""
         try:

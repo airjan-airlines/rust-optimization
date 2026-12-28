@@ -35,3 +35,11 @@ def test_load_dotenv_tolerates_denied_file(tmp_path, monkeypatch):
     monkeypatch.delenv("VOPT_TEST_X", raising=False)
     load_dotenv(p)  # must not raise (sandboxed agents cannot read .env)
     load_dotenv(tmp_path / "missing.env")
+
+
+def test_bound_agent_cannot_read_candidates():
+    from vopt.crate.agent import cc_settings
+    from vopt.crate.bounds import bound_deny_read
+    deny = cc_settings([], 60, bound_deny_read())["permissions"]["deny"]
+    for frag in ("/crate-runs/**/cand/**", "/crate-runs/**/*dump*", "/crate-runs/**/*.traj.json", "/runs/**", "/.git/**"):
+        assert any(r.startswith("Read(//") and r.endswith(frag + ")") for r in deny), frag
