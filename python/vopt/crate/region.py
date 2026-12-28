@@ -167,7 +167,9 @@ def load_draft(st: ws.State, old: Path) -> dict:
         return res(f"resume: {old} is for {ost.get('file')}:{ost.get('target')}")
     hf = oinfo.get("harnessFile") or st.file
     diff = subprocess.run(["diff", "-rq", "--exclude", "target", f"{old}/repo/src", f"{st.repo}/src"], capture_output=True, text=True).stdout.split("\n")
-    other = [d for d in diff if d.strip() and d != f"Files {old}/repo/{hf} and {st.repo}/{hf} differ"]
+    trusted = [p.relative_to(st.repo) for n in ws.TRUSTED for p in Path(st.repo).rglob(n) if "target" not in p.parts]
+    ok = {f"Files {old}/repo/{p} and {st.repo}/{p} differ" for p in [hf, *trusted]}
+    other = [d for d in diff if d.strip() and d not in ok]
     if other:
         return res("resume: the draft was made on a different source tree: " + "; ".join(other)[:500])
     shutil.copy2(old / "repo" / hf, st.path(hf))
@@ -178,6 +180,8 @@ def load_draft(st: ws.State, old: Path) -> dict:
     if cd.exists():
         shutil.rmtree(cd)
     subprocess.run(["rsync", "-a", "--exclude", "target", f"{old}/cand/", f"{cd}/"], check=True)
+    for p in trusted:  # the trusted models as they are now, not as they were in the earlier run
+        shutil.copy2(Path(st.repo) / p, cd / p)
     sub = ""
     try:
         for t in json.loads((old.parent / "summary.json").read_text()).get("targets", []):
