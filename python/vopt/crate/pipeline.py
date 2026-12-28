@@ -387,7 +387,7 @@ class CrateRun:
             shutil.rmtree(tdir)
         subprocess.run(["rsync", "-a", "--exclude", "target", "--exclude", ".git", f"{st.repo_src}/", f"{tdir}/"], check=True)
         shutil.copy2(new_file, tdir / st.file)
-        env = ws._cargo_env(st.plain_target)
+        env = ws._cargo_env(st.plain_target, tdir)
         from ..vlab import run_process
 
         def run(args):

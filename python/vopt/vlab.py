@@ -115,6 +115,26 @@ def run_process(
     return p.returncode, "".join(out_chunks), "".join(err_lines)
 
 
+def claim_target(src_dir, target_dir) -> None:
+    """Several source trees share one cargo target dir. Copies keep their files'
+    mtimes, so cargo can take another tree's build as fresh and run stale code.
+    When a different tree last built into `target_dir`, touch this tree's
+    sources so cargo rebuilds it."""
+    src, tgt = Path(src_dir).resolve(), Path(target_dir)
+    owner = tgt / ".vopt-owner"
+    try:
+        if owner.read_text() == str(src):
+            return
+    except OSError:
+        pass
+    now = time.time()
+    for f in src.rglob("*"):
+        if f.suffix in (".rs", ".toml") and "target" not in f.relative_to(src).parts and f.is_file():
+            os.utime(f, (now, now))
+    tgt.mkdir(parents=True, exist_ok=True)
+    owner.write_text(str(src))
+
+
 def vlab(
     args: list[str],
     *,
@@ -127,6 +147,8 @@ def vlab(
     env = dict(os.environ)
     if target_dir is not None:
         env["CARGO_TARGET_DIR"] = str(target_dir)
+        if "--dir" in args:
+            claim_target(args[args.index("--dir") + 1], target_dir)
     try:
         code, out, _ = run_process([str(VLAB_BIN), *args], env=env, on_log=on_log, stop=stop, timeout_s=timeout_s)
     except TimeoutError as e:

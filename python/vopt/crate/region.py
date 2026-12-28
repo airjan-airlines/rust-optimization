@@ -219,7 +219,7 @@ def freeze(st: ws.State) -> dict:
 
 
 def _test(dir_: Path, st: ws.State, target_dir: str, test: str, env_extra: dict, on_log=None, stop=None, timeout_s: float = 1800):
-    env = ws._cargo_env(target_dir) | env_extra
+    env = ws._cargo_env(target_dir, dir_) | env_extra
     cmd = ["cargo", "test", "--release", "-p", st.pkg, "--lib", "--", f"vopt_harness::{test}", "--nocapture", "--test-threads=1"]
     return run_process(cmd, cwd=dir_, env=env, on_log=on_log, stop=stop, timeout_s=timeout_s)
 
@@ -614,7 +614,7 @@ def finalize(st: ws.State, run_dir: Path, on_log=None, stop=None, skip_tests: bo
     for rel in r.get("files", []):
         shutil.copy2(out / rel, tdir / rel)
     try:
-        code, so, se = run_process(["cargo", "test", "-p", st.pkg, "--release"], cwd=tdir, env=ws._cargo_env(st.plain_target), on_log=on_log, stop=stop, timeout_s=3600)
+        code, so, se = run_process(["cargo", "test", "-p", st.pkg, "--release"], cwd=tdir, env=ws._cargo_env(st.plain_target, tdir), on_log=on_log, stop=stop, timeout_s=3600)
         sums = re.findall(r"test result: .*", so + se)
         res["crateTests"] = {"ok": code == 0, "summary": "; ".join(sums[-6:]) or (se[-1500:] if code else "no tests"), "code": code}
     except TimeoutError:
@@ -652,7 +652,7 @@ def stress(tdir: Path, st: ws.State, runs: int, on_log=None, stop=None) -> dict:
         if stop is not None and stop.is_set():
             break
         try:
-            code, so, se = run_process(["cargo", "test", "-p", st.pkg, "--release", "-q"], cwd=tdir, env=ws._cargo_env(st.plain_target), on_log=None, stop=stop, timeout_s=1800)
+            code, so, se = run_process(["cargo", "test", "-p", st.pkg, "--release", "-q"], cwd=tdir, env=ws._cargo_env(st.plain_target, tdir), on_log=None, stop=stop, timeout_s=1800)
         except TimeoutError:
             fails.append({"run": i + 1, "why": "timeout"})
             break
@@ -684,7 +684,7 @@ def crate_benches(st: ws.State, on_log=None, stop=None) -> dict:
     res = {}
     for tag, d, t in [("orig", Path(st.repo), st.plain_target), ("cand", cand_dir(st), cp)]:
         try:
-            code, so, se = run_process(["cargo", "bench", "-p", st.pkg], cwd=d, env=ws._cargo_env(t), on_log=on_log, stop=stop, timeout_s=3600, merge_stderr=True)
+            code, so, se = run_process(["cargo", "bench", "-p", st.pkg], cwd=d, env=ws._cargo_env(t, d), on_log=on_log, stop=stop, timeout_s=3600, merge_stderr=True)
         except TimeoutError:
             return {"ok": False, "detail": "cargo bench timed out"}
         if code != 0:

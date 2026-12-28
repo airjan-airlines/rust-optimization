@@ -185,7 +185,10 @@ class State:
         return State(**json.loads((Path(run_dir) / "state.json").read_text()))
 
 
-def _cargo_env(target_dir: str) -> dict:
+def _cargo_env(target_dir: str, src=None) -> dict:
+    if src is not None:
+        from ..vlab import claim_target
+        claim_target(src, target_dir)
     env = dict(os.environ)
     env["CARGO_TARGET_DIR"] = target_dir
     env["CARGO_TERM_COLOR"] = "never"
@@ -407,7 +410,7 @@ def guard(code: str, scratch: Path) -> dict:
 
 
 def _cargo_test(st: State, test: str, env_extra: dict, on_log=None, stop=None, timeout_s: float = 1800) -> tuple[int, str, str]:
-    env = _cargo_env(st.plain_target) | env_extra
+    env = _cargo_env(st.plain_target, st.repo) | env_extra
     cmd = ["cargo", "test", "--release", "-p", st.pkg, "--lib", "--", f"vopt_harness::{test}", "--nocapture", "--test-threads=1"]
     return run_process(cmd, cwd=Path(st.repo), env=env, on_log=on_log, stop=stop, timeout_s=timeout_s)
 
