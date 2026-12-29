@@ -278,6 +278,21 @@ pub assume_specification[ core::f32::consts::PI ] -> (r: f32) ensures r.to_bits_
 pub assume_specification[ core::f32::consts::SQRT_2 ] -> (r: f32) ensures r.to_bits_spec() == 0x3FB5_04F3u32;
 pub assume_specification[ core::f32::consts::TAU ] -> (r: f32) ensures r.to_bits_spec() == 0x40C9_0FDBu32;
 
+// Arithmetic on a float reference. std defines `&x op y`, `x op &y`, `&x op &y`, `-&x` and
+// `x op= &y` for f32 with its forward_ref macros as the same operation on `*x` (core::internal_macros,
+// forward_ref_binop / forward_ref_unop / forward_ref_op_assign). vstd has no spec for these impls and
+// one cannot be added outside vstd (orphan rule), so a lift writes the operand as
+// `vopt_deref_f32(e)`; erasure maps `vopt_deref_f32(e)` back to `e` wherever it is an operand of
+// + - * / % (binary, unary minus or compound assignment). This fn is proved, not trusted: the
+// trusted fact is only that std's reference impls equal the value ops (also checked on this
+// machine by validate_deref.rs). It takes exactly `&f32`, and the region checks refuse it in a
+// crate with its own `Deref<Target = f32>` type (where deref coercion could pick another impl).
+pub fn vopt_deref_f32(x: &f32) -> (r: f32)
+    ensures r == *x
+{
+    *x
+}
+
 
 #[verifier::external_body]
 pub broadcast proof fn ax_add32(x: f32, y: f32, o: f32) requires #[trigger] add_ensures::<f32>(x, y, o) ensures res_add32(x, y, o) {}

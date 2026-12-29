@@ -9,6 +9,7 @@ mod guard;
 mod krate;
 mod model;
 mod proc;
+mod purebox;
 mod region;
 mod stages;
 mod verus;

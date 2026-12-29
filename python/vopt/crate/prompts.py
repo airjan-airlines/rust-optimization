@@ -36,10 +36,12 @@ SUPPORT = """- Supported (tested on this Verus/vstd version): integer and bit op
   `is_infinite`/`is_sign_*`/`to_bits` and the constants `INFINITY`, `NEG_INFINITY`, `NAN`, `MAX`,
   `MIN`, `MIN_POSITIVE`, `EPSILON` and the `f64::consts`/`f32::consts` values (`PI`, `E`, `LN_2`,
   `SQRT_2`, ...) are modeled.
-- Float limits (vstd cannot model these; code that needs them cannot be proved): arithmetic on a
-  float reference (`x + &y`, `acc * z + val` with `val: &f64`; `x + *y` is fine), and contracts
-  over a generic `T: IntoIterator` (no sequence view; target the slice or scalar function it
-  calls instead).
+- Arithmetic on a float reference (`t.1 / y` with `t.1: &f64`, `acc + val` with `val: &f64`): vstd
+  has no spec for it. In verus! code write the reference operand as `crate::vopt_ieee64::vopt_deref_f64(t.1)`
+  (`vopt_deref_f32` for f32); the erasure check counts `vopt_deref_f64(e) op y` as `e op y` (that is
+  how std defines it). Only as an operand of + - * / % (binary, unary minus, `op=`).
+- Float limit: contracts over a generic `T: IntoIterator` (no sequence view; target the slice or
+  scalar function it calls instead).
 """
 
 VERUS_FACTS = """Verus facts that matter here:
@@ -524,6 +526,19 @@ plus `group_ieee32_casts` for `f32 as f64` (exact) and `f64 as f32` (rounded).
   Exception (black box): a crate function Verus cannot handle may be marked
   `#[verifier::external_body]` in the ORIGINAL with NO requires/ensures; it must stay byte-identical,
   and nothing it returns can be proved, so outputs must not depend on it.
+  Exception (deterministic black box, preferred when the optimized code calls the function on the
+  same values as the original): an unchanged PURE crate function with scalar parameters and a scalar
+  result, e.g. `ln_gamma(x: f64) -> f64`, may be marked in the ORIGINAL as
+      #[verifier::external_body]
+      pub fn ln_gamma(x: f64) -> (r: f64)
+          ensures crate::vopt_ieee64::canon(r) == crate::vopt_ieee64::canon(vopt_box_ln_gamma(crate::vopt_ieee64::canon(x)))
+      {{ ..its code, unchanged.. }}
+  with `pub uninterp spec fn vopt_box_ln_gamma(x: f64) -> f64;` declared once (it may already be in
+  the frozen helpers; for a method `Type::f` the name is `vopt_box_Type_f`; `canon32` for f32, no
+  `canon` on integers). Proofs then know exactly one thing: equal inputs give equal outputs (NaNs
+  counted equal), like library calls. The check refuses it unless the function (and everything it
+  calls) depends only on its arguments: no statics that can change, no `&mut`, no I/O, time or
+  randomness, no `self`, no generics, and nothing that tells NaNs apart (`to_bits`, `copysign`, ...).
 - No `unsafe`, no SIMD intrinsics, no new dependencies.
 - {requires_rule}
 

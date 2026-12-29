@@ -62,6 +62,12 @@ Write a contract for each listed function that returns floats or writes floats t
   For slices/Vecs of floats, `same_seq(final(dst)@, E)` is bit-exact per element. Library
   functions (`exp`, `tanh`, `powf`, ...) are black boxes (`fexp(x)`, `ftanh(x)`, ...): nothing is
   known about their values, so state contracts around them, not through them.
+  A PURE crate function the code calls and that should stay as it is (e.g. `ln_gamma(x: f64) -> f64`:
+  result depends only on scalar arguments) can be used the same way: declare in `helpers`
+  `pub uninterp spec fn vopt_box_ln_gamma(x: f64) -> f64;` (for a method `Type::f`: `vopt_box_Type_f`)
+  and write its value as `canon(vopt_box_ln_gamma(canon(x)))` (`canon32` for f32; integers as they
+  are). Nothing is known about it except that equal inputs give equal outputs; the prover then marks
+  that function as a deterministic black box. Prefer this over restating such a function's formula.
   A shape that often fits (a suggestion, not a requirement): when a computed intermediate (a sum)
   feeds code that should stay exact (a sqrt, a division), bound the intermediate and pin the rest:
       exists|s: f32| rabs32(fval32(s) - <exact sum>) <= <bound> && same_seq32(final(dst)@, <rest given s>)
@@ -72,7 +78,8 @@ Write a contract for each listed function that returns floats or writes floats t
   Provability: Verus cannot show that a `dst.iter_mut().zip(src)` loop leaves the elements past the
   shorter slice unchanged; if callers always pass equal lengths, require that instead of describing
   the tail (`requires src@.len() == dst@.len()`).
-- `helpers` (optional): `pub open spec fn` definitions your clauses use (e.g. a sum of |x_i|).
+- `helpers` (optional): `pub open spec fn` definitions your clauses use (e.g. a sum of |x_i|), and
+  `pub uninterp spec fn vopt_box_*` declarations (no body) for deterministic black boxes.
   Only spec code, using the model's names.
 
 BEFORE submitting, write your JSON to a file and run `{check_cmd} <file>`: it checks the JSON and

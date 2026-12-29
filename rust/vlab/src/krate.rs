@@ -221,8 +221,45 @@ fn fold_impl(im: &mut syn::ItemImpl) {
     im.items.retain(|ii| !matches!(ii, syn::ImplItem::Fn(f) if folded.contains(&f.sig.ident.to_string())));
 }
 
+/// `vopt_deref_f64(e)` / `vopt_deref_f32(e)` as an operand of + - * / % (binary, unary minus or
+/// compound assignment) is `e`: std defines float ops on a reference as the op on `*e`
+/// (forward_ref macros). Lifts use the wrapper because vstd has no spec for the reference impls.
+pub(crate) fn strip_float_deref(e: &mut syn::Expr) {
+    use syn::{BinOp, Expr, UnOp};
+    fn unwrap(op: &mut Expr) {
+        if let Expr::Call(c) = op {
+            if let Expr::Path(p) = &*c.func {
+                let last = p.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+                if (last == "vopt_deref_f64" || last == "vopt_deref_f32") && c.args.len() == 1 && p.qself.is_none() {
+                    *op = c.args[0].clone();
+                }
+            }
+        }
+    }
+    match e {
+        Expr::Binary(b)
+            if matches!(
+                b.op,
+                BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_)
+                    | BinOp::AddAssign(_) | BinOp::SubAssign(_) | BinOp::MulAssign(_) | BinOp::DivAssign(_) | BinOp::RemAssign(_)
+            ) =>
+        {
+            if !matches!(b.op, BinOp::AddAssign(_) | BinOp::SubAssign(_) | BinOp::MulAssign(_) | BinOp::DivAssign(_) | BinOp::RemAssign(_)) {
+                unwrap(&mut b.left);
+            }
+            unwrap(&mut b.right);
+        }
+        Expr::Unary(u) if matches!(u.op, UnOp::Neg(_)) => unwrap(&mut u.expr),
+        _ => {}
+    }
+}
+
 pub(crate) struct Normalize;
 impl VisitMut for Normalize {
+    fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+        syn::visit_mut::visit_expr_mut(self, e);
+        strip_float_deref(e);
+    }
     fn visit_block_mut(&mut self, b: &mut syn::Block) {
         // Erased proof blocks and asserts leave empty blocks behind.
         b.stmts.retain(|s| {

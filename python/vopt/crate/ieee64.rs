@@ -274,6 +274,21 @@ pub assume_specification[ core::f64::consts::PI ] -> (r: f64) ensures r.to_bits_
 pub assume_specification[ core::f64::consts::SQRT_2 ] -> (r: f64) ensures r.to_bits_spec() == 0x3ff6_a09e_667f_3bcdu64;
 pub assume_specification[ core::f64::consts::TAU ] -> (r: f64) ensures r.to_bits_spec() == 0x4019_21fb_5444_2d18u64;
 
+// Arithmetic on a float reference. std defines `&x op y`, `x op &y`, `&x op &y`, `-&x` and
+// `x op= &y` for f64 with its forward_ref macros as the same operation on `*x` (core::internal_macros,
+// forward_ref_binop / forward_ref_unop / forward_ref_op_assign). vstd has no spec for these impls and
+// one cannot be added outside vstd (orphan rule), so a lift writes the operand as
+// `vopt_deref_f64(e)`; erasure maps `vopt_deref_f64(e)` back to `e` wherever it is an operand of
+// + - * / % (binary, unary minus or compound assignment). This fn is proved, not trusted: the
+// trusted fact is only that std's reference impls equal the value ops (also checked on this
+// machine by validate_deref.rs). It takes exactly `&f64`, and the region checks refuse it in a
+// crate with its own `Deref<Target = f64>` type (where deref coercion could pick another impl).
+pub fn vopt_deref_f64(x: &f64) -> (r: f64)
+    ensures r == *x
+{
+    *x
+}
+
 
 #[verifier::external_body]
 pub broadcast proof fn ax_add(x: f64, y: f64, o: f64) requires #[trigger] add_ensures::<f64>(x, y, o) ensures res_add(x, y, o) {}

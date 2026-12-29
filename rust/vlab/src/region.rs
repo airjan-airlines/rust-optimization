@@ -660,6 +660,37 @@ fn black_boxes(vs: &[VFn]) -> Vec<(VFn, String, (usize, usize))> {
         .collect()
 }
 
+/// `vopt_deref_f64(e) op y` erases to `e op y`, which is the same operation only if `e: &f64`
+/// (std's forward_ref impl). The wrapper takes `&f64`, but deref coercion would also accept a
+/// reference to a crate type with `Deref<Target = f64>`, whose own `&T op y` impl could differ.
+/// So the wrapper is refused in a crate that defines such a type.
+fn deref_guard(pdir: &Path) -> Vec<String> {
+    let mut uses = vec![];
+    let mut targets = vec![];
+    for p in rs_files(pdir) {
+        if p.file_name().map(|n| TRUSTED_FILES.contains(&n.to_string_lossy().as_ref())).unwrap_or(false) {
+            continue;
+        }
+        let Ok(src) = std::fs::read_to_string(&p) else { continue };
+        let rel = p.strip_prefix(pdir).unwrap_or(&p).to_string_lossy().to_string();
+        if src.contains("vopt_deref_f64") || src.contains("vopt_deref_f32") {
+            uses.push(rel.clone());
+        }
+        let flat: String = src.split_whitespace().collect();
+        if flat.contains("typeTarget=f64") || flat.contains("typeTarget=f32") || flat.contains("Deref<Target=f64>") || flat.contains("Deref<Target=f32>") {
+            targets.push(rel);
+        }
+    }
+    if uses.is_empty() || targets.is_empty() {
+        return vec![];
+    }
+    vec![format!(
+        "`vopt_deref_f64/f32` (in {}) cannot be used in this crate: {} defines a type that derefs to a float, so the wrapper could stand for that type's own operator impl",
+        uses.join(", "),
+        targets.join(", ")
+    )]
+}
+
 fn label_of(v: &VFn) -> String {
     match &v.owner {
         Some(o) => format!("{o}::{}", v.name),
@@ -673,11 +704,32 @@ fn bans(pdir: &Path, vs: &[VFn], allowed: Option<&BTreeMap<String, String>>) -> 
     let mut problems = vec![];
     let mut boxes = vec![];
     let bb = black_boxes(vs);
+    // deterministic black boxes: `vopt_box_*` declarations and their purity (see purebox.rs)
+    let decls: BTreeMap<String, verus_syn::ItemFn> =
+        vs.iter().filter(|v| v.name.starts_with(crate::purebox::PREFIX)).map(|v| (v.name.clone(), v.item.clone())).collect();
+    problems.extend(crate::purebox::decl_problems(&decls));
+    let decl_lines: Vec<(String, usize, usize)> = vs
+        .iter()
+        .filter(|v| decls.contains_key(&v.name))
+        .map(|v| {
+            let sp = verus_syn::spanned::Spanned::span(&v.item);
+            (v.file.clone(), sp.start().line, sp.end().line)
+        })
+        .collect();
+    problems.extend(deref_guard(pdir));
+    let mut index: Option<crate::purebox::CrateIndex> = None;
     for (v, toks, _) in &bb {
         let l = label_of(v);
         let sp = crate::verus::entry_spec(&v.item);
         if !sp.requires.is_empty() || !sp.ensures.is_empty() {
-            problems.push(format!("`{l}`: an external_body black box may not have requires/ensures (they would be unchecked assumptions)"));
+            let sh = crate::purebox::shape_problems(&v.item, &v.owner, &l, &decls);
+            if sh.is_empty() {
+                let ix = index.get_or_insert_with(|| crate::purebox::CrateIndex::build(pdir, &rs_files(pdir)));
+                let floats = crate::purebox::box_signature(&v.item).map(|(ps, _, _)| ps.iter().any(|p| matches!(p.1.replace(' ', "").as_str(), "f64" | "f32"))).unwrap_or(true);
+                problems.extend(ix.purity_problems(&l, &v.item.block.to_token_stream(), floats));
+            } else {
+                problems.extend(sh);
+            }
         }
         if let Some(a) = allowed {
             match a.get(&l) {
@@ -705,6 +757,9 @@ fn bans(pdir: &Path, vs: &[VFn], allowed: Option<&BTreeMap<String, String>>) -> 
                 let line = j["line"].as_u64().unwrap_or(0) as usize;
                 let msg = j["msg"].as_str().unwrap_or("").to_string();
                 if msg.contains("external") && ranges.iter().any(|(a, b)| *a <= line && line <= *b) {
+                    continue;
+                }
+                if msg.contains("`uninterp`") && decl_lines.iter().any(|(f, a, b)| *f == rel && *a <= line && line <= *b) {
                     continue;
                 }
                 problems.push(format!("{rel} line {line}: {msg}"));
@@ -1216,6 +1271,7 @@ impl syn::visit_mut::VisitMut for DropEmpty {
         if let Some(m) = unexpand_vec(e) {
             *e = m;
         }
+        crate::krate::strip_float_deref(e);
     }
 }
 

@@ -147,6 +147,7 @@ def generate() -> str:
     names = set(re.findall(r"\bfn\s+([A-Za-z_]\w*)", src)) | set(re.findall(r"\bconst\s+([A-Za-z_]\w*)", src))
     names |= set(re.findall(r"\bbroadcast group\s+([A-Za-z_]\w*)", src))
     names -= {"group_ieee64"}  # becomes group_ieee32 below
+    names -= {"vopt_deref_f64"}  # becomes vopt_deref_f32 (the name the erasure knows)
     ident = re.compile(r"\b(" + "|".join(sorted(names, key=len, reverse=True)) + r")\b")
     out = []
     for is_code, chunk in split_comments(src):
