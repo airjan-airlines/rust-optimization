@@ -1,8 +1,12 @@
 # statrs: the Hypergeometric blocker, and when to stop a run
 
-Status on 2026-12-30: one proved result is stacked (Mann–Whitney U exact p-value, about 71× on
-the harness, bit-exact under its preconditions). The two KS drafts are being re-proved (the
-last attempt lost its API connection). Everything below is about what comes next.
+Status on 2026-12-30: three proved results are stacked, all bit-exact under their preconditions:
+- Mann–Whitney U exact p-value, ×71 on the harness;
+- `Hypergeometric::cdf` ×1.96, proved earlier and rescued from a splice bug;
+- KS one-sample ×1.50, rescued from the benchmark bug.
+
+Blocker 1 (option A) and blocker 2 below are now fixed in `5c1d8be`, and a 12-round loop
+(`work/targets/statrs-loop6.sh`) is running.
 
 ---
 
@@ -80,6 +84,89 @@ replaces term-by-term `exp(ln …)` evaluation with a recurrence, and that chang
 A bit-exact contract can't accept a change in rounding. An error-bound contract (`|r − ref| ≤ ε`) could.
 So expect either about ×1.5–2 bit-exact, or ×100 under a stated error bound. Decide which
 claim we want before the run.
+
+**Update:** the error-bound route doesn't work as things stand either. See Part 1b.
+
+---
+
+## Part 1b: unlocking the ×107 draft (black boxes block error bounds)
+
+### Why an error bound can't be proved today
+
+The original computes each term as `exp(lnC(K,i) + lnC(N−K,n−i) − lnC(N,n))`, where every `lnC`
+is built from `ln_factorial`. The fast draft avoids almost all of those calls. It walks outward
+from the mode with the ratio `pmf(i+1)/pmf(i) = (K−i)(n−i) / ((i+1)(N−K−n+i+1))` and normalizes
+at the end (`upper / (lower + upper)`).
+
+Those two compute the same *mathematical* number, but proving it needs facts our model doesn't
+have:
+- `exp` and `ln` are **uninterpreted** (`fexp(x)` is "some float"). Nothing says
+  `exp(a + b) = exp(a) · exp(b)`, or how close `fexp(x)` is to eˣ.
+- `ln_factorial` is a **deterministic black box**: equal inputs give equal outputs, and nothing
+  more. Nothing says `ln_factorial(n) ≈ ln(n!)`, or that consecutive values differ by `ln(n)`.
+
+So no bound relating the draft's output to the original's (or to the true CDF) can be proved.
+Black boxes are exactly what let us prove bit-exact rewrites that *keep* the calls. They can't
+justify rewrites that *remove* them.
+
+### What would fix it: real-number specs plus stated accuracy assumptions
+
+Change what the contract is relative to. Instead of "within B of the original's output", use
+**"within B of the true hypergeometric CDF"**, and prove the original *and* the draft both meet
+it. That requires:
+
+1. **Real-number exp and ln in the model** (spec-only, on `real`): `rexp`, `rln` with the
+   identities the proofs need:
+   - `rexp(a + b) == rexp(a) * rexp(b)`
+   - `rln(rexp(x)) == x`
+   - `rln(a * b) == rln(a) + rln(b)` for a, b > 0
+   - monotonicity, and `rexp(x) > 0`
+
+   These are axioms about mathematics, not about any implementation: low risk, but they still
+   need review. Only a handful are needed (Verus has no transcendental library).
+2. **An accuracy assumption per library call**, e.g.
+   `|fval(fexp(x)) − rexp(fval(x))| <= C_EXP · U() · rexp(fval(x))` for x in range, and
+   `|fval(ln_factorial(n)) − rln(n!)| <= C_LF · U() · rln(n!)`.
+   These *are* trusted assumptions about the implementation:
+   - `f64::exp` calls the platform libm (Apple libm and glibc are both documented at < 1 ulp,
+     but Rust guarantees nothing);
+   - statrs's `ln_factorial` is `FCACHE[n].ln()` for n ≤ 170 (a table of n! then one `ln`), and
+     `ln_gamma(n + 1)` above that.
+3. **Hardware validation of each assumption**, like the IEEE model's: compare against a
+   high-precision reference (the `rug`/MPFR crate) on millions of inputs, including every
+   n ≤ 170 for `ln_factorial` and dense samples of the ranges actually used. Then state the
+   measured worst case with a margin, e.g. C_EXP = 2.
+4. **The contract:** `rabs(fval(r) − hg_cdf_real(N, K, n, x)) <= B(N, K, n)`, with a B the
+   original provably meets. Per term, an absolute error δ in the exponent's argument becomes
+   a relative error of about δ after `exp`, and the lnC values can be large (ln C(1000,500) ≈ 689),
+   so B is roughly (terms) × (|lnC| · U() + C_EXP · U()) × (sum of terms). The prover then shows
+   the draft's recurrence stays within the same B: each ratio step is a few rounded operations,
+   so the error grows linearly with the distance from the mode.
+
+The proof itself is real work: real-arithmetic error analysis over a recurrence plus a sum, far
+harder than the bit-exact proofs so far. Plan on an agent run with a large step budget, maybe
+with a hand-written lemma library for "products of (1 + δ) factors".
+
+### Cheaper alternatives, in order of cost
+
+| | Option | Speedup | Trust | Effort |
+|---|---|---|---|---|
+| a | **Keep the proved ×1.96** (bit-exact, cached `ln_factorial` table, already stacked) | ×1.96 | none added | done |
+| b | **Partial recurrence that keeps the calls:** compute only the mode term with `exp(lnC…)` exactly as the original does, then use the ratio recurrence, with the contract "within B of the original's terms". This still needs real-number facts about how ratios relate to the `exp` of sums, so it has most of the cost of the full fix. | ~×50–100 | as in the full fix | high |
+| c | **The full fix above** (real exp/ln, accuracy assumptions, true-CDF contract) | ~×100 | two to three stated, hardware-validated accuracy assumptions | 1–2 days of tooling, plus a hard proof |
+| d | **Report it as "tested, not proved"**: measure the max error of the ×107 draft against MPFR on a large input grid and publish it next to the proved results, clearly labelled | ×107 | none: it's a measurement, not a proof | about 1 h |
+
+### Recommendation
+
+For the post: ship **(a)** as the proved result and optionally mention **(d)** as a teaser ("the
+agent also found a ×107 rewrite; it changes rounding, so it needs an accuracy-of-`exp` assumption
+to prove, which is next"). Build **(c)** afterwards as a general feature. Real-number
+transcendental specs plus validated accuracy assumptions would unlock error-bound proofs for every
+function that calls `exp`, `ln`, `ln_gamma` or `erf`, and that covers most of statrs.
+
+Before investing in (c), run (d)'s measurement first. If the ×107 draft's error against the true
+CDF is worse than the original's, the contract can't accept it anyway, and the question is
+settled cheaply.
 
 ---
 
