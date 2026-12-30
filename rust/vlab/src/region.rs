@@ -1662,7 +1662,14 @@ pub fn splice(pristine: &Path, lifted: &Path, cand: &Path, pkg: &str, pkg_dir: &
         written.push(rel.to_string_lossy().to_string());
     }
     let wanted: BTreeSet<String> = changed.iter().chain(&removed).filter(|k| !k.ends_with("{header}")).cloned().chain(now.keys().filter(|k| !base.contains_key(*k)).cloned()).collect();
-    let missing: Vec<String> = wanted.into_iter().filter(|k| !placed.contains(k)).collect();
+    // a new impl block's header is placed when its items are: it has no text of its own
+    let mut missing: Vec<String> = wanted.into_iter().filter(|k| !placed.contains(k)).collect();
+    let item_missing = |pre: &str, m: &[String]| m.iter().any(|k| !k.ends_with("{header}") && k.starts_with(&format!("{pre} ")));
+    let snapshot = missing.clone();
+    missing.retain(|k| match k.strip_suffix(" {header}") {
+        Some(pre) => item_missing(pre, &snapshot) || !placed.iter().any(|p| p.starts_with(&format!("{pre} "))),
+        None => true,
+    });
     if !missing.is_empty() {
         problems.push(format!("could not place these changes in the original files: {missing:?}"));
     }

@@ -388,6 +388,49 @@ def cmd_region_check(a: argparse.Namespace) -> int:
     return 0 if res and all(r["ok"] for r in res) else 1
 
 
+def cmd_region_finalize(a: argparse.Namespace) -> int:
+    """Re-check a proved target (lift, then opt with Verus, outputs, benchmark) and build its
+    plain-Rust patch; mark it accepted in the run's summary.json only if everything passes.
+    For targets that were proved but failed on a tool bug fixed since (no agent is run)."""
+    import json as _json
+
+    from .crate.region import finalize, format_stages, lift_stages, opt_stages
+    from .crate.ws import State
+
+    tdir = Path(a.tdir).resolve()
+    st = State.load(tdir)
+    lift = lift_stages(st, quick=False)
+    print(format_stages(lift, "lift"))
+    if not (lift and all(r["ok"] for r in lift)):
+        return 1
+    opt = opt_stages(st, quick=False, bench=True, bench_runs=5)
+    print(format_stages(opt, "opt"))
+    if not (opt and all(r["ok"] for r in opt)):
+        return 1
+    b = next(x for x in opt if x["stage"] == "bench")
+    need = 1 + a.min_gain / 100
+    if b["speedup"] < need or b["worst"] < 1.0:
+        print(f"not faster enough: median x{b['speedup']:.3f}, worst x{b['worst']:.3f}")
+        return 1
+    fin = finalize(st, tdir)
+    tests = fin.get("crateTests") or {}
+    print("finalize:", {k: v for k, v in fin.items() if k != "patch"})
+    ok = bool(fin.get("ok")) and (tests.get("ran") is False or tests.get("ok", False))
+    if not ok:
+        return 1
+    sp = tdir.parent / "summary.json"
+    summ = _json.loads(sp.read_text())
+    for t in summ.get("targets", []):
+        if t.get("target") == st.target:
+            t.update({"accepted": True, "speedup": round(b["speedup"], 3), "worst": round(b["worst"], 3),
+                      "origNs": b["origNs"], "candNs": b["candNs"], "patch": fin.get("patch"),
+                      "final": {k: v for k, v in fin.items() if k != "patch"}, "reason": "",
+                      "refinalized": "re-checked and finalized by `vopt region-finalize` after a tool fix"})
+    sp.write_text(_json.dumps(summ, indent=1))
+    print(f"ACCEPTED {st.target}: x{b['speedup']:.3f} (worst x{b['worst']:.3f})")
+    return 0
+
+
 def cmd_region_bound(a: argparse.Namespace) -> int:
     """Ask the bound agent for contracts of observable changed functions it has not seen yet."""
     import json as _json
@@ -527,6 +570,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     rc.add_argument("--full", action="store_true")
     rc.add_argument("--no-bench", action="store_true")
     rc.set_defaults(func=cmd_region_check)
+    rf = sub.add_parser("region-finalize", help="re-check a proved target and build its patch (after a tool fix); no agent")
+    rf.add_argument("tdir")
+    rf.add_argument("--min-gain", type=float, default=5.0)
+    rf.set_defaults(func=cmd_region_finalize)
     rb = sub.add_parser("region-bound", help="(used by the region agent) ask the bound agent to freeze contracts for newly changed observable functions")
     rb.add_argument("run_dir")
     rb.set_defaults(func=cmd_region_bound)
