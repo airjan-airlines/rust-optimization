@@ -7,6 +7,7 @@ kills cargo, rustc, verus and z3 underneath it too.
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import signal
 import subprocess
@@ -118,21 +119,29 @@ def run_process(
 def claim_target(src_dir, target_dir) -> None:
     """Several source trees share one cargo target dir. Copies keep their files'
     mtimes, so cargo can take another tree's build as fresh and run stale code.
-    When a different tree last built into `target_dir`, touch this tree's
-    sources so cargo rebuilds it."""
+    The same happens when a tree's contents are replaced in place (an old file
+    copied back over a newer one). When the tree or its contents differ from the
+    last build into `target_dir`, touch this tree's sources so cargo rebuilds."""
     src, tgt = Path(src_dir).resolve(), Path(target_dir)
+    files = sorted(
+        f for f in src.rglob("*")
+        if f.suffix in (".rs", ".toml") and "target" not in f.relative_to(src).parts and f.is_file()
+    )
+    h = hashlib.sha256(str(src).encode())
+    for f in files:
+        h.update(b"\0" + str(f.relative_to(src)).encode() + b"\0" + f.read_bytes())
+    stamp = h.hexdigest()
     owner = tgt / ".vopt-owner"
     try:
-        if owner.read_text() == str(src):
+        if owner.read_text() == stamp:
             return
     except OSError:
         pass
     now = time.time()
-    for f in src.rglob("*"):
-        if f.suffix in (".rs", ".toml") and "target" not in f.relative_to(src).parts and f.is_file():
-            os.utime(f, (now, now))
+    for f in files:
+        os.utime(f, (now, now))
     tgt.mkdir(parents=True, exist_ok=True)
-    owner.write_text(str(src))
+    owner.write_text(stamp)
 
 
 def vlab(

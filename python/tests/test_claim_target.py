@@ -20,3 +20,15 @@ def test_claim_touches_sources_only_when_owner_changes(tmp_path):
     assert (a / "src" / "lib.rs").stat().st_mtime == 1
     claim_target(b, tgt)  # new owner: rebuilt
     assert (b / "src" / "lib.rs").stat().st_mtime > 1
+
+
+def test_claim_touches_when_contents_change_in_place(tmp_path):
+    a, tgt = tmp_path / "a", tmp_path / "target"
+    (a / "src").mkdir(parents=True)
+    f = a / "src" / "lib.rs"
+    f.write_text("fn x() {}")
+    claim_target(a, tgt)
+    f.write_text("fn y() {}")  # same path, new contents, old mtime
+    os.utime(f, (1, 1))
+    claim_target(a, tgt)
+    assert f.stat().st_mtime > 1
