@@ -118,9 +118,18 @@ def run_agent(
     `deny_read`: path globs the agent must not read (enforced only on the Claude Code backend).
     A model named `cc/<model>` runs as a sandboxed Claude Code instance instead (see run_claude_code)."""
     if model.startswith("cc/"):
-        return run_claude_code(task, cwd, model=model[3:], effort=effort, step_limit=step_limit, wall_s=wall_s,
-                               cmd_timeout_s=cmd_timeout_s, env=env, on_step=on_step, stop=stop, trajectory=trajectory,
-                               deny_read=deny_read)
+        # a dropped connection loses the session; start it again (fresh) a couple of times
+        # before giving up. Usage limits and login problems are not retried.
+        for attempt in range(3):
+            traj = trajectory if attempt == 0 or trajectory is None else trajectory.with_name(trajectory.stem + f"-net{attempt}" + trajectory.suffix)
+            r = run_claude_code(task, cwd, model=model[3:], effort=effort, step_limit=step_limit, wall_s=wall_s,
+                                cmd_timeout_s=cmd_timeout_s, env=env, on_step=on_step, stop=stop, trajectory=traj,
+                                deny_read=deny_read)
+            if not is_transient(r) or (stop is not None and stop.is_set()) or attempt == 2:
+                return r
+            on_step({"kind": "observation", "step": r.get("steps", 0), "output": f"API connection failed ({(r.get('error') or '')[:200]}); retrying in {120 * (attempt + 1)} s"})
+            time.sleep(120 * (attempt + 1))
+        return r
     os.environ.setdefault("MSWEA_SILENT_STARTUP", "1")
     os.environ.setdefault("MSWEA_COST_TRACKING", "ignore_errors")
     from minisweagent.agents.default import DefaultAgent
@@ -246,6 +255,17 @@ def cc_settings(write_dirs: list[Path], cmd_timeout_s: int, deny_read: Optional[
         },
         "env": {"BASH_DEFAULT_TIMEOUT_MS": str(cmd_timeout_s * 1000), "BASH_MAX_TIMEOUT_MS": str(cmd_timeout_s * 1000)},
     }
+
+
+CC_TRANSIENT = re.compile(r"can.t reach the API|api_error|API Error|overloaded|ECONNRESET|ETIMEDOUT|ENOTFOUND|socket hang up|network|fetch failed|timed? ?out|\b5\d\d\b", re.I)
+
+
+def is_transient(r: dict) -> bool:
+    """A Claude Code run that died on a network/API hiccup (worth retrying), not on a usage limit."""
+    if r.get("submission") or r.get("exit_status") not in ("ClaudeCodeError", "NoSubmission"):
+        return False
+    err = r.get("error") or ""
+    return not CC_FATAL.search(err) and bool(CC_TRANSIENT.search(err))
 
 
 CC_FATAL = re.compile(r"usage limit|limit reached|rate.?limit|not logged in|please run /login|invalid api key|credit balance", re.I)

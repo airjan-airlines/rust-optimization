@@ -162,6 +162,7 @@ class State:
     vstd_path: Optional[str] = None
     allow_requires: bool = False
     float_tolerance: bool = False  # accept float error-bound contracts (human opt-in)
+    float_mode: str = "both"  # bound agent: "exact", "bound" or "both" (one contract of each; prover picks)
 
     @property
     def cand_name(self) -> str:

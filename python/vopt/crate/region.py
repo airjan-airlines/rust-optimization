@@ -170,16 +170,20 @@ def load_draft(st: ws.State, old: Path) -> dict:
     trusted = [p.relative_to(st.repo) for n in ws.TRUSTED for p in Path(st.repo).rglob(n) if "target" not in p.parts]
     ok = {f"Files {old}/repo/{p} and {st.repo}/{p} differ" for p in [hf, *trusted]}
     other = [d for d in diff if d.strip() and d not in ok]
+    cd = cand_dir(st)
     if other:
-        return res("resume: the draft was made on a different source tree: " + "; ".join(other)[:500])
-    shutil.copy2(old / "repo" / hf, st.path(hf))
+        # the crate changed since the draft (other patches were stacked): rebase the draft
+        err = _rebase_draft(st, old, hf, trusted)
+        if err:
+            return res("resume: the draft does not apply to the current crate: " + err[:500])
+    else:
+        shutil.copy2(old / "repo" / hf, st.path(hf))
+        if cd.exists():
+            shutil.rmtree(cd)
+        subprocess.run(["rsync", "-a", "--exclude", "target", f"{old}/cand/", f"{cd}/"], check=True)
     d = info(st)
     d.update({k: oinfo[k] for k in ("harnessFile", "entries") if k in oinfo})
     save_info(st, d)
-    cd = cand_dir(st)
-    if cd.exists():
-        shutil.rmtree(cd)
-    subprocess.run(["rsync", "-a", "--exclude", "target", f"{old}/cand/", f"{cd}/"], check=True)
     for p in trusted:  # the trusted models as they are now, not as they were in the earlier run
         shutil.copy2(Path(st.repo) / p, cd / p)
     sub = ""
@@ -190,6 +194,36 @@ def load_draft(st: ws.State, old: Path) -> dict:
     except (OSError, ValueError):
         pass
     return res(sub=sub or f"(resumed draft from {old})")
+
+
+def _rebase_draft(st: ws.State, old: Path, hf: str, trusted: list) -> str:
+    """Put an old draft on top of the current crate: the old harness block replaces the current
+    one in `hf`, the candidate starts as a copy of the current crate, and the draft's own changes
+    (old original -> old candidate) are applied as a patch. Returns an error, or "" on success."""
+    osrc = (old / "repo" / hf).read_text()
+    ob = _harness_block(osrc)
+    if not ob:
+        return f"no harness block in the draft's {hf}"
+    cur = st.path(hf).read_text()
+    cb = _harness_block(cur)
+    new = (cur[: cb[0]] + osrc[ob[0] : ob[1]] + cur[cb[1] :]) if cb else (cur.rstrip() + "\n" + osrc[ob[0] : ob[1]])
+    st.path(hf).write_text(new)
+    ex = ["--exclude", "target", "--exclude", ".git"] + [x for n in ws.TRUSTED for x in ("--exclude", n)]
+    patch = subprocess.run(["diff", "-ruN", *ex, "repo", "cand"], cwd=old, capture_output=True, text=True).stdout
+    cd = cand_dir(st)
+    if cd.exists():
+        shutil.rmtree(cd)
+    subprocess.run(["rsync", "-a", "--exclude", "target", f"{st.repo}/", f"{cd}/"], check=True)
+    if not patch.strip():
+        return "the draft has no changes"
+    for dry in (True, False):
+        r = subprocess.run(["patch", "-p1", "--forward", "--batch", "--no-backup-if-mismatch", "-d", str(cd)] + (["--dry-run"] if dry else []),
+                           input=patch, capture_output=True, text=True)
+        if r.returncode != 0:
+            if not dry:
+                shutil.rmtree(cd)
+            return (r.stdout + r.stderr)[-500:]
+    return ""
 
 
 def _targets(st: ws.State) -> tuple[str, str]:
@@ -287,6 +321,19 @@ def dump(dir_: Path, st: ws.State, target_dir: str, out: Path, cases: int, on_lo
     return {"ok": False, "detail": (m.group(0) if m else allout[-3000:])[:3000]}
 
 
+def lift_entries(d: dict, st) -> list[str]:
+    """The listed entries, plus every function the bound agent froze a contract for: bound_scope
+    only asks about observable functions the candidate changed (e.g. `sf` next to `cdf`), so each
+    of those must be lifted and checked against its contract too."""
+    out = list(d.get("entries", [st.target]))
+    short = {e.rsplit("::", 1)[-1] for e in out}
+    for c in ((d.get("frozenBounds") or {}).get("spec") or {}).get("contracts", []):
+        if c["fn"] not in out and c["fn"].rsplit("::", 1)[-1] not in short:
+            out.append(c["fn"])
+            short.add(c["fn"].rsplit("::", 1)[-1])
+    return out
+
+
 def bench1(dir_: Path, st: ws.State, target_dir: str, on_log=None, stop=None) -> dict:
     try:
         code, so, se = _test(dir_, st, target_dir, "vopt_bench1", {}, on_log, stop)
@@ -352,7 +399,7 @@ def lift_stages(st: ws.State, quick: bool = False, on_log=None, stop=None) -> li
 
     def contracts():
         args = ["region-lift", "--lifted", st.repo, "--pkg-dir", st.pkg_dir, "--pkg", st.pkg]
-        for e in d.get("entries", [st.target]):
+        for e in lift_entries(d, st):
             args += ["--entry", e]
         if st.allow_requires:
             args.append("--allow-requires")
@@ -568,14 +615,15 @@ def bound_scope(st: ws.State, model: str, steps: int = 80, effort: str = "high",
     if "spec" not in r:
         return {"ok": False, "detail": r.get("error") or "the bound agent gave no spec"}
     names = {e["name"] for e in new}
+    accessors = bounds.rewrite_private_fields(r["spec"], Path(st.repo) / st.file)
     got = [c for c in r["spec"]["contracts"] if c["fn"].rsplit("::", 1)[-1] in names]
     dropped = [c["fn"] for c in r["spec"]["contracts"] if c not in got]
     fb["spec"]["contracts"] += got
-    h = r["spec"].get("helpers") or ""
-    if h.strip():
-        fb["spec"]["helpers"] = (fb["spec"]["helpers"] if isinstance(fb["spec"]["helpers"], list) else [fb["spec"]["helpers"]] if fb["spec"]["helpers"] else []) + [h]
+    hs = bounds.helper_blocks(r["spec"])
+    if hs:
+        fb["spec"]["helpers"] = bounds.helper_blocks(fb["spec"]) + hs
     fb["covered"] += sorted(names)
-    fb["calls"].append({"at": time.time(), "fns": sorted(names), "contracts": got, "rationale": r["spec"].get("rationale", ""), "dropped": dropped, "agent": r.get("agent")})
+    fb["calls"].append({"at": time.time(), "fns": sorted(names), "contracts": got, "rationale": r["spec"].get("rationale", ""), "dropped": dropped, "agent": r.get("agent"), "fieldAccessors": accessors})
     fb["spec"]["rationale"] = "\n".join(f"[{', '.join(c['fns'])}] {c['rationale']}" for c in fb["calls"])
     d["frozenBounds"] = fb
     save_info(st, d)
@@ -806,6 +854,7 @@ def make_run():
         def run_target(self, t: dict) -> dict:
             st = self.st
             st.file, st.target = t["file"], t["fn"]
+            st.float_mode = self.opts.get("floatMode") or "both"
             st.save()
             append_harness(st)
             self.emit("target_started", target=st.target, file=st.file, why=t.get("why_hot"), idea=t.get("idea"))
@@ -977,6 +1026,7 @@ def make_run():
                 if r.get("error") or "spec" not in r:
                     return {"error": r.get("error") or "the bound agent gave no spec"}
                 fb = {"source": f"independent bound agent ({model})", "spec": r["spec"]}
+                fb["fieldAccessors"] = bounds.rewrite_private_fields(fb["spec"], Path(st.repo) / st.file)
             fb["frozenAt"] = time.time()
             d["frozenBounds"] = fb
             save_info(st, d)

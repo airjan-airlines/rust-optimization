@@ -301,7 +301,8 @@ def cmd_region(a: argparse.Namespace) -> int:
         "surveyHint": a.survey_hint or "",
         "allowRequires": a.allow_requires,
         "stressRuns": a.stress_runs,
-        "floatTolerance": a.float_tolerance,
+        "floatTolerance": a.float_tolerance or getattr(a, "float_mode", "exact") in ("bound", "both"),
+        "floatMode": getattr(a, "float_mode", "both"),
         "boundAgent": a.bound_agent,
         "boundModel": a.bound_model,
         "boundFile": a.float_bound_file,
@@ -556,6 +557,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     rg.add_argument("--skip-crate-benches", action="store_true")
     rg.add_argument("--allow-requires", action="store_true")
     rg.add_argument("--stress-runs", type=int, default=50, help="extra crate-test runs when the change touches atomic code")
+    rg.add_argument("--float-mode", choices=["exact", "bound", "both"], default="both",
+                    help="float contracts the bound agent writes: bit-exact, an error bound, or both (the prover proves either; the result says which)")
     rg.add_argument("--float-tolerance", action="store_true", help="accept float error-bound contracts (results may differ from the original within a proved bound; each bound is listed in the result)")
     rg.add_argument("--bound-agent", action="store_true", help="optimize first, then an independent agent (shown only the original code) fixes the float contracts of exactly the changed observable functions; they are frozen and both versions are proved against them")
     rg.add_argument("--bound-model", help="model for the bound agent (default: --model)")
