@@ -1,0 +1,28 @@
+{
+  "target": "calc_mwu_exact_pvalue",
+  "speedup": 75.316,
+  "worst": 70.511,
+  "origNs": 49589.0312,
+  "candNs": 663.1877,
+  "proofScope": "conditional",
+  "trustedSpecs": [],
+  "blackBoxes": [],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [],
+  "changed": [
+    "stats_tests::mannwhitneyu::fn calc_mwu_exact_pvalue",
+    "stats_tests::mannwhitneyu::fn mwu_combinations",
+    "stats_tests::mannwhitneyu::fn mwu_count_below",
+    "stats_tests::mannwhitneyu::fn mwu_fraction_below",
+    "stats_tests::mannwhitneyu::fn mwu_threshold"
+  ],
+  "exposed": [
+    "calc_mwu_exact_pvalue"
+  ],
+  "commit": "29c902e",
+  "run": "20261223-174359-region-statrs-0191-statrs-6mgc",
+  "tdir": "t0",
+  "file": "src/stats_tests/mannwhitneyu.rs"
+}

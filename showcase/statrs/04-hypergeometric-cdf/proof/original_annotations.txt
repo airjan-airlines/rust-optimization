@@ -1,0 +1,38 @@
+   14: pub uninterp spec fn vopt_box_ln_factorial(x: u64) -> f64;
+   17: pub closed spec fn vopt_hg_pop(d: Hypergeometric) -> int { d.population as int }
+   18: pub closed spec fn vopt_hg_succ(d: Hypergeometric) -> int { d.successes as int }
+   19: pub closed spec fn vopt_hg_draws(d: Hypergeometric) -> int { d.draws as int }
+   22: pub open spec fn vopt_hg_neg_inf() -> f64 { choose|f: f64| isinf(f) && neg(f) }
+   25: pub open spec fn vopt_hg_ln_fact(n: int) -> f64 { canon(vopt_box_ln_factorial(n as u64)) }
+   28: pub open spec fn vopt_hg_ln_binom(n: int, k: int) -> f64 {
+   33: pub open spec fn vopt_hg_term(pop: int, succ: int, draws: int, i: int) -> f64 {
+   38: pub open spec fn vopt_hg_sum(pop: int, succ: int, draws: int, m: nat) -> f64
+   39:     decreases m
+   45: pub open spec fn vopt_hg_cdf(pop: int, succ: int, draws: int, x: int) -> f64 {
+   52: pub proof fn lemma_hg_neg_inf()
+   53:     ensures
+   54:         forall|f: f64| #[trigger] vstd::float::FloatBitsProperties::to_bits_spec(&f) == 0xfff0_0000_0000_0000u64 ==> f == vopt_hg_neg_inf(),
+   56:     assert forall|f: f64| #[trigger] vstd::float::FloatBitsProperties::to_bits_spec(&f) == 0xfff0_0000_0000_0000u64 implies f == vopt_hg_neg_inf() by {
+   57:         assert(isinf(f) && neg(f));
+   59:         assert(isinf(c) && neg(c));
+   65: proof fn lemma_hg_chain(pop: int, succ: int, draws: int, bs: Seq<f64>, m: nat)
+   66:     requires
+   69:         forall|j: int| 0 <= j < bs.len() - 1 ==> same(#[trigger] bs[j + 1], fadd(bs[j], vopt_hg_term(pop, succ, draws, j))),
+   70:     ensures
+   72:     decreases m,
+   78:         assert(same(bs[j + 1], fadd(bs[j], vopt_hg_term(pop, succ, draws, j))));
+  290:         requires
+  294:         ensures
+  309:                 assert(items.len() == k + 1);
+  310:                 assert(forall|j: int| 0 <= j < items.len() ==> #[trigger] items[j] == j);
+  311:                 assert forall|bs: Seq<f64>|
+  312:                     bs.len() == k + 2 && bs[0] == 0.0f64 && (forall|j: int| 0 <= j < k + 1 ==>
+  315:                     assert forall|j: int| 0 <= j < bs.len() - 1 implies
+  317:                         assert(items[j] == j);
+  323:                 requires
+  325:                 ensures
+  353:         requires
+  368:                 requires
+  393:         requires
+  395:         ensures
+  419:         ensures

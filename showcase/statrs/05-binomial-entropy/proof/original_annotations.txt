@@ -1,0 +1,46 @@
+   16: pub open spec fn binent_wit(s: f64) -> bool { true }
+   19: pub open spec fn binent_degenerate(p: f64) -> bool { cmp_eq(p, 0.0f64) || cmp_eq(p, 1.0f64) }
+   22: pub uninterp spec fn vopt_box_ln_factorial(x: u64) -> f64;
+   23: pub open spec fn binent_lnfact(x: u64) -> f64 { canon(vopt_box_ln_factorial(x)) }
+   26: pub open spec fn binent_pmf(p: f64, n: u64, k: int) -> f64 {
+   35: pub open spec fn binent_fold(p: f64, n: u64, m: nat) -> f64
+   36:     decreases m
+   46: pub open spec fn binent_term(p: f64, n: u64, k: int) -> real {
+   51: pub open spec fn binent_sum(p: f64, n: u64, m: nat) -> real
+   52:     decreases m
+   55: pub open spec fn binent_abs(p: f64, n: u64, m: nat) -> real
+   56:     decreases m
+   61: pub open spec fn binent_term_ok(p: f64, n: u64, k: int) -> bool {
+   67: pub open spec fn binent_regular(p: f64, n: u64) -> bool {
+   68:     n <= 1125899906842624 && forall|k: int| 0 <= k <= n ==> #[trigger] binent_term_ok(p, n, k)
+   71: pub open spec fn binent_err(p: f64, n: u64) -> real {
+   75: pub closed spec fn vopt_field_Binomial_n(x: Binomial) -> u64 { x.n }
+   76: pub closed spec fn vopt_field_Binomial_p(x: Binomial) -> f64 { x.p }
+  268: pub open spec fn binent_step(p: f64, n: u64, acc: f64, k: int, r: f64) -> bool {
+  273: proof fn lemma_binent_step(p: f64, n: u64, acc: f64, k: nat, r: f64)
+  274:     requires
+  277:     ensures
+  282: proof fn lemma_binent_steps(p: f64, n: u64, bs: Seq<f64>, j: nat)
+  283:     requires
+  286:         forall|i: int| 0 <= i < bs.len() - 1 ==> binent_step(p, n, bs[i], i, #[trigger] bs[i + 1]),
+  287:     ensures
+  289:     decreases j,
+  293:         assert(binent_step(p, n, bs[j - 1], j - 1, bs[(j - 1) + 1]));
+  299: broadcast proof fn lemma_binent_fold_post<F: FnMut(f64, u64) -> f64>(
+  302:     requires
+  305:         forall|i: int| 0 <= i < items.len() ==> #[trigger] items[i] == i,
+  306:         forall|acc: f64, x: u64, o: f64| x <= n && #[trigger] f.ensures((acc, x), o)
+  308:     ensures
+  314:     assert forall|i: int| 0 <= i < bs.len() - 1 implies binent_step(p, n, bs[i], i, #[trigger] bs[i + 1]) by {
+  315:         assert(items[i] == i);
+  316:         assert(f.ensures((bs[i], items[i]), bs[i + 1]));
+  353:         requires
+  355:         ensures
+  356:             exists|s: f64| #[trigger] binent_wit(s) && same(s, if binent_degenerate(vopt_field_Binomial_p(*self)) { 0.0f64 } else { binent_fold(vopt_field_Binomial_p(*self), vopt_field_Binomial_n(*self), (vopt_field_Binomial_n(*self) + 1) as nat) }) && r == Some(s),
+  362:                 requires
+  364:                 ensures
+  374:                 assert(same(entr, binent_fold(self.p, self.n, (self.n + 1) as nat)));
+  376:             assert(binent_wit(entr));
+  440:         ensures
+  627:         assert!(dist.entropy().unwrap() > 0.0);
+  630:         assert!(large_dist.entropy().unwrap().is_finite());

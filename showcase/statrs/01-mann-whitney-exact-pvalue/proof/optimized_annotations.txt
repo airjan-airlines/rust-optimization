@@ -1,0 +1,185 @@
+  163: pub open spec fn mwu_k(n1: int, n2: int) -> int { if n1 <= n2 { n1 } else { n2 } }
+  166: pub open spec fn mwu_binom(m: nat, k: nat) -> nat
+  167:     decreases m
+  176: pub open spec fn mwu_hits(u: f64, lo: int, n: int, k: nat, base: int) -> nat
+  177:     decreases n - lo
+  186: pub open spec fn mwu_count(u: f64, n1: int, n2: int) -> nat {
+  192: pub open spec fn mwu_total(n1: int, n2: int) -> nat {
+  198: pub open spec fn mwu_pvalue(u: f64, n1: int, n2: int) -> f64 {
+  203: proof fn lemma_binom_zero(m: nat, k: nat)
+  204:     requires m < k,
+  205:     ensures mwu_binom(m, k) == 0,
+  206:     decreases m,
+  211: proof fn lemma_hits_zero(u: f64, lo: int, n: int, k: nat, base: int)
+  212:     requires n - lo < k, k >= 1,
+  213:     ensures mwu_hits(u, lo, n, k, base) == 0,
+  214:     decreases n - lo,
+  223: proof fn lemma_binom_lower(k: nat, m: nat)
+  224:     requires k >= 1,
+  225:     ensures mwu_binom(k + m, k) >= k * m + 1,
+  226:     decreases k + m,
+  228:     assert(mwu_binom(k + m, k) == mwu_binom((k + m - 1) as nat, (k - 1) as nat) + mwu_binom((k + m - 1) as nat, k));
+  231:         assert(k * m == 0) by (nonlinear_arith) requires m == 0;
+  232:         assert((k - 1) * m == 0) by (nonlinear_arith) requires m == 0;
+  235:         assert((k + (m - 1) as nat) as nat == (k + m - 1) as nat);
+  236:         assert(k * (m - 1) + 1 >= m) by (nonlinear_arith) requires k >= 1, m >= 1;
+  239:             assert(((k - 1) as nat + m) as nat == (k + m - 1) as nat);
+  240:             assert((k - 1) * m + m == k * m) by (nonlinear_arith);
+  242:             assert(k * m == m) by (nonlinear_arith) requires k == 1;
+  249: spec fn mwu_ucount(k: int, m: int, s: int) -> nat
+  250:     decreases k + m
+  258: spec fn mwu_below(k: int, m: int, t: int) -> nat
+  259:     decreases t
+  265: proof fn lemma_ucount_largest(k: int, m: int, s: int)
+  266:     requires k >= 1, m >= 1,
+  267:     ensures mwu_ucount(k, m, s) == mwu_ucount(k - 1, m, s - m) + mwu_ucount(k, m - 1, s),
+  268:     decreases k + m,
+  274:         assert(s - k - (m - 1) == s - m - (k - 1));
+  279: proof fn lemma_ucount_step(k: int, m: int, s: int)
+  280:     requires k >= 1, m >= 1,
+  281:     ensures mwu_ucount(k, m, s) + mwu_ucount(k - 1, m, s - (m + k)) == mwu_ucount(k - 1, m, s) + mwu_ucount(k, m, s - k),
+  284:     assert(s - k - m == s - (m + k));
+  288: proof fn lemma_ucount_one(m: int, s: int)
+  289:     requires m >= 0,
+  290:     ensures mwu_ucount(1, m, s) == if 0 <= s <= m { 1nat } else { 0nat },
+  291:     decreases m,
+  297: proof fn lemma_below_base(k: int, m: int, t: int)
+  298:     requires k >= 0, m >= 0, k == 0 || m == 0,
+  299:     ensures mwu_below(k, m, t) == if t > 0 { 1nat } else { 0nat },
+  300:     decreases t,
+  305: proof fn lemma_below_rec(k: int, m: int, t: int)
+  306:     requires k >= 1, m >= 1,
+  307:     ensures
+  310:     decreases t,
+  315:         assert(t - 1 - k == t - k - 1 && t - 1 - m == t - m - 1);
+  319: proof fn lemma_binom_full(k: nat)
+  320:     ensures mwu_binom(k, k) == 1,
+  321:     decreases k,
+  327: proof fn lemma_below_symmetric(k: int, m: int, t: int)
+  328:     requires k >= 0, m >= 0,
+  329:     ensures mwu_below(k, m, t) + mwu_below(k, m, k * m + 1 - t) == mwu_binom((k + m) as nat, k as nat),
+  330:     decreases k + m,
+  333:         assert(k * m == 0) by (nonlinear_arith) requires k == 0 || m == 0;
+  339:         assert((k - 1) * m + 1 - t == w - m) by (nonlinear_arith) requires w == k * m + 1 - t;
+  340:         assert(k * (m - 1) + 1 - (t - k) == w) by (nonlinear_arith) requires w == k * m + 1 - t;
+  348: proof fn lemma_count_bounds(k: int, m: int, s: int)
+  349:     requires k >= 0, m >= 0,
+  350:     ensures
+  360: proof fn lemma_hits_below(u: f64, lo: int, n: int, k: int, base: int, off: int, t: int, max: int)
+  361:     requires
+  365:         forall|j: int| 0 <= j <= max ==> (#[trigger] cmp_le(u, ffrom_int(j)) <==> j >= t),
+  366:     ensures
+  368:     decreases n - lo,
+  372:         assert(lo * k == 0 && k * (k - 1) == 0 && k * m == 0) by (nonlinear_arith) requires k == 0;
+  374:         assert(cmp_le(u, ffrom_int(base)) <==> base >= t);
+  376:         assert(2 * ((lo + 1) * (k - 1)) + (k - 1) * (k - 2) + 2 * lo == 2 * (lo * k) + k * (k - 1)) by (nonlinear_arith);
+  377:         assert((k - 1) * m <= k * m) by (nonlinear_arith) requires m >= 0;
+  378:         assert(n - (lo + 1) - (k - 1) == m);
+  380:         assert((n - lo - 1) as nat == (n - (lo + 1)) as nat);
+  387:             assert((lo + 1) * k == lo * k + k) by (nonlinear_arith);
+  388:             assert(off + k + k * (m - 1) == off + k * m) by (nonlinear_arith);
+  389:             assert(n - (lo + 1) - k == m - 1);
+  392:             assert(t - off - k == t - (off + k));
+  398: proof fn lemma_binom_absorb(n: nat, k: nat)
+  399:     requires n >= 1, k >= 1,
+  400:     ensures k * mwu_binom(n, k) == n * mwu_binom((n - 1) as nat, (k - 1) as nat),
+  401:     decreases n,
+  406:     assert(mwu_binom(n, k) == x + y);
+  408:         assert(y == 0);
+  409:         assert(k * (x + y) == n * x) by (nonlinear_arith) requires n == 1, y == 0, k == 1 || x == 0;
+  413:         assert(k * y == p * z);
+  415:             assert(x == 1 && z == 1);
+  416:             assert(k * (x + y) == n * x) by (nonlinear_arith) requires k == 1, x == 1, z == 1, k * y == p * z, p == n - 1;
+  420:             assert(((k - 1) as nat - 1) as nat == (k - 2) as nat);
+  421:             assert(x == w + z);
+  422:             assert((k - 1) * x == p * w);
+  423:             assert(k * (x + y) == n * x) by (nonlinear_arith)
+  424:                 requires k * y == p * z, (k - 1) * x == p * w, x == w + z, p == n - 1;
+  430: proof fn lemma_binom_grows(m: nat, i: nat, k: nat)
+  431:     requires i <= k,
+  432:     ensures mwu_binom(m + i, i) <= mwu_binom(m + k, k),
+  433:     decreases k - i,
+  437:         assert((m + (i + 1) - 1) as nat == m + i);
+  438:         assert(mwu_binom(m + (i + 1), i + 1) == mwu_binom(m + i, i) + mwu_binom(m + i, i + 1));
+  443: proof fn lemma_from_int_exact(n: int)
+  444:     requires 0 <= n <= 0x20_0000_0000_0000,
+  445:     ensures fin(ffrom_int(n)), fval(ffrom_int(n)) == (n as real),
+  449:     assert(res_from_int(n, g));
+  450:     assert(res_from_int(n, ffrom_int(n)));
+  453: proof fn lemma_le_mono(u: f64, a: int, b: int)
+  454:     requires 0 <= a <= b <= 0x20_0000_0000_0000, cmp_le(u, ffrom_int(a)),
+  455:     ensures cmp_le(u, ffrom_int(b)),
+  463:     requires
+  465:     ensures
+  467:         forall|j: int| 0 <= j <= max ==> (#[trigger] cmp_le(u, ffrom_int(j)) <==> j >= t),
+  473:             assert forall|j: int| 0 <= j <= max implies (#[trigger] cmp_le(u, ffrom_int(j)) <==> j >= guess) by {
+  487:         invariant
+  489:             forall|j: int| 0 <= j < lo ==> !#[trigger] cmp_le(u, ffrom_int(j)),
+  490:             forall|j: int| hi <= j <= max ==> #[trigger] cmp_le(u, ffrom_int(j)),
+  491:         decreases hi - lo,
+  496:                 assert forall|j: int| mid <= j <= max implies #[trigger] cmp_le(u, ffrom_int(j)) by {
+  503:                 assert forall|j: int| 0 <= j < mid + 1 implies !#[trigger] cmp_le(u, ffrom_int(j)) by {
+  515:     requires
+  517:     ensures
+  523:         invariant
+  530:             assert(total * (m + i) == i * b) by (nonlinear_arith) requires i * b == (m + i) * total;
+  533:             assert(i * b <= k * c) by (nonlinear_arith) requires 0 <= i <= k, 0 <= b <= c;
+  534:             assert((i * b) / (i as int) == b) by (nonlinear_arith) requires i >= 1;
+  535:             assert(i * b >= 0) by (nonlinear_arith) requires i >= 1, b >= 0;
+  543: proof fn lemma_sum_below(v: Seq<i64>, k: int, m: int, j: int)
+  544:     requires
+  546:         forall|x: int| 0 <= x < v.len() ==> #[trigger] v[x] == mwu_ucount(k, m, x),
+  547:     ensures
+  549:     decreases j,
+  553:         assert(v.take(j).drop_last() =~= v.take(j - 1));
+  554:         assert(v.take(j).last() == v[j - 1]);
+  566:     requires
+  569:     ensures
+  581:         invariant
+  583:             forall|x: int| 0 <= x < len ==> #[trigger] counts@[x] == if x < s { 1int } else { 0int },
+  588:         assert forall|x: int| 0 <= x < len implies #[trigger] counts@[x] == mwu_ucount(1, m as int, x) by {
+  594:         invariant
+  598:             forall|x: int| 0 <= x < len ==> #[trigger] counts@[x] == mwu_ucount(i - 1, m as int, x),
+  604:             assert forall|x: int| mwu_ucount(i - 1, m as int, x) <= i64::MAX && #[trigger] mwu_ucount(i as int, m as int, x) <= i64::MAX by {
+  611:             invariant
+  614:                 forall|x: int| 0 <= x < len ==> 0 <= #[trigger] c0[x],
+  615:                 forall|x: int| 0 <= x < len && (x < s || x < m + i) ==> #[trigger] counts@[x] == c0[x],
+  616:                 forall|x: int| s <= x < len && x >= m + i ==> #[trigger] counts@[x] == c0[x] - c0[x - (m + i)],
+  617:             decreases s,
+  624:             assert forall|x: int| 0 <= x < len implies
+  628:                     assert(c0[x - (m + i)] == mwu_ucount(i - 1, m as int, x - (m + i)));
+  630:                 assert(c0[x] == mwu_ucount(i - 1, m as int, x));
+  634:             invariant
+  636:                 forall|x: int| #[trigger] mwu_ucount(i as int, m as int, x) <= i64::MAX,
+  637:                 forall|x: int| 0 <= x < len ==>
+  639:                 forall|x: int| 0 <= x < s && x < len ==> #[trigger] counts@[x] == mwu_ucount(i as int, m as int, x),
+  640:                 forall|x: int| s <= x < len ==> #[trigger] counts@[x] == d[x],
+  643:                 assert(counts@[s as int] == d[s as int]);
+  644:                 assert(counts@[s - i] == mwu_ucount(i as int, m as int, s - i));
+  645:                 assert(mwu_ucount(i as int, m as int, s as int) <= i64::MAX);
+  651:         assert forall|j: int| 0 <= j <= len implies
+  656:         assert(counts@.as_ref().unref() =~= counts@);
+  657:         assert(counts@.take(len as int) =~= counts@);
+  668:     requires
+  678:         invariant
+  681:         assert(i * len < (k + 1) * len) by (nonlinear_arith) requires i < k + 1, len >= 1;
+  685:         invariant
+  689:             invariant
+  695:             assert((i - 1) * len + len == i * len) by (nonlinear_arith);
+  696:             assert(i * len + len <= (k + 1) * len) by (nonlinear_arith) requires i <= k;
+  700:                 invariant
+  712:     assert(k * len + len == (k + 1) * len) by (nonlinear_arith);
+  715:         invariant
+  724:     requires
+  728:     ensures
+  734:         assert(k == mwu_k(n1 as int, n2 as int) && k + m == n1 + n2);
+  736:         assert(k * m + 1 >= k + m) by (nonlinear_arith) requires k >= 1, m >= 1;
+  737:         assert(mwu_total(n1 as int, n2 as int) == mwu_binom((m + k) as nat, k as nat));
+  752:         assert(k * (k + 1) == k * (k - 1) + 2 * k) by (nonlinear_arith);
+  753:         assert(k * (k - 1) % 2 == 0) by {
+  756:                 assert(k * (k - 1) == 2 * (h * (k - 1))) by (nonlinear_arith) requires k == 2 * h;
+  758:                 assert(k * (k - 1) == 2 * (k * h)) by (nonlinear_arith) requires k == 2 * h + 1;
+  761:         assert(0 * k == 0) by (nonlinear_arith);
+  766:         assert(k * c <= 0x7fff_ffff * 0x7fff_ffff) by (nonlinear_arith)
+  767:             requires 0 <= k <= 0x7fff_ffff, 0 <= c <= 0x7fff_ffff;
+  775:             assert(numerator == mwu_count(u, n1 as int, n2 as int));

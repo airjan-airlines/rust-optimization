@@ -1,0 +1,235 @@
+[
+  {
+    "target": "calc_mwu_exact_pvalue",
+    "speedup": 75.316,
+    "worst": 70.511,
+    "origNs": 49589.0312,
+    "candNs": 663.1877,
+    "proofScope": "conditional",
+    "trustedSpecs": [],
+    "blackBoxes": [],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [],
+    "changed": [
+      "stats_tests::mannwhitneyu::fn calc_mwu_exact_pvalue",
+      "stats_tests::mannwhitneyu::fn mwu_combinations",
+      "stats_tests::mannwhitneyu::fn mwu_count_below",
+      "stats_tests::mannwhitneyu::fn mwu_fraction_below",
+      "stats_tests::mannwhitneyu::fn mwu_threshold"
+    ],
+    "exposed": [
+      "calc_mwu_exact_pvalue"
+    ],
+    "commit": "29c902e",
+    "run": "20261223-174359-region-statrs-0191-statrs-6mgc",
+    "tdir": "t0",
+    "file": "src/stats_tests/mannwhitneyu.rs"
+  },
+  {
+    "target": "checked_multinomial",
+    "speedup": 2.71,
+    "worst": 2.702,
+    "origNs": 175.2676,
+    "candNs": 64.8677,
+    "proofScope": "conditional",
+    "trustedSpecs": [
+      "Option::map_or",
+      "Option::map_or_else"
+    ],
+    "blackBoxes": [
+      "ln_factorial"
+    ],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [
+      {
+        "bound": "exists | v : f64 | same (v , ffloor (fadd (0.5f64 , fexp (cm_log_seq (n , ni @))))) && r == (if cm_count (ni @) == n as int { Some (v) } else { None })",
+        "fn": "checked_multinomial",
+        "output": "r"
+      }
+    ],
+    "changed": [
+      "function::factorial::fn checked_multinomial",
+      "function::factorial::fn ln_factorial_large",
+      "function::factorial::fn sum_and_ln_cached"
+    ],
+    "exposed": [
+      "checked_multinomial"
+    ],
+    "commit": "c8324fe",
+    "run": "20261230-223738-region-statrs-stacked-statrs-14r5",
+    "tdir": "t2",
+    "file": "src/function/factorial.rs"
+  },
+  {
+    "target": "Hypergeometric::sf",
+    "speedup": 2.212,
+    "worst": 2.025,
+    "origNs": 4321.207,
+    "candNs": 2133.4434,
+    "proofScope": "conditional",
+    "trustedSpecs": [
+      "Option::map_or",
+      "Option::map_or_else"
+    ],
+    "blackBoxes": [
+      "Hypergeometric::cdf",
+      "ln_factorial"
+    ],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [],
+    "changed": [
+      "distribution::hypergeometric::fn extend_table",
+      "distribution::hypergeometric::fn ln_factorial_call",
+      "distribution::hypergeometric::fn tabulated_ln_binomial",
+      "distribution::hypergeometric::fn tabulated_ln_factorial",
+      "distribution::hypergeometric::impl DiscreteCDF < u64 , f64 > for Hypergeometric fn sf",
+      "distribution::hypergeometric::impl Hypergeometric fn sum_above"
+    ],
+    "exposed": [
+      "Hypergeometric::sf"
+    ],
+    "commit": "0656df1",
+    "run": "20261231-014108-region-statrs-stacked-statrs-6700",
+    "tdir": "t0",
+    "file": "src/distribution/hypergeometric.rs"
+  },
+  {
+    "target": "Hypergeometric::cdf",
+    "speedup": 1.955,
+    "worst": 1.899,
+    "origNs": 1726.6436,
+    "candNs": 883.1277,
+    "proofScope": "conditional",
+    "trustedSpecs": [
+      "Option::map_or",
+      "Option::map_or_else"
+    ],
+    "blackBoxes": [
+      "ln_factorial"
+    ],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [],
+    "changed": [
+      "distribution::hypergeometric::impl DiscreteCDF < u64 , f64 > for Hypergeometric fn cdf",
+      "distribution::hypergeometric::impl Hypergeometric fn sum_terms",
+      "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn ln_binomial",
+      "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn ln_factorial",
+      "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn new"
+    ],
+    "exposed": [
+      "Hypergeometric::cdf"
+    ],
+    "commit": "35073d7",
+    "run": "20261230-002009-region-statrs-stacked-statrs-1ipp",
+    "tdir": "t2",
+    "file": "src/distribution/hypergeometric.rs"
+  },
+  {
+    "target": "Binomial::entropy",
+    "speedup": 1.889,
+    "worst": 1.889,
+    "origNs": 22845.5391,
+    "candNs": 12091.6328,
+    "proofScope": "conditional",
+    "trustedSpecs": [
+      "Option::map_or",
+      "Option::map_or_else"
+    ],
+    "blackBoxes": [
+      "ln_factorial"
+    ],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [
+      {
+        "bound": "exists | s : f64 | # [trigger] binent_wit (s) && same (s , if binent_degenerate (vopt_field_Binomial_p (* self)) { 0.0f64 } else { binent_fold (vopt_field_Binomial_p (* self) , vopt_field_Binomial_n (* self) , (vopt_field_Binomial_n (* self) + 1) as nat) }) && r == Some (s)",
+        "fn": "Binomial::entropy",
+        "output": "r"
+      }
+    ],
+    "changed": [
+      "distribution::binomial::fn entropy_sum",
+      "distribution::binomial::fn ln_factorial_cached",
+      "distribution::binomial::impl Distribution < f64 > for Binomial fn entropy"
+    ],
+    "exposed": [
+      "Binomial::entropy"
+    ],
+    "commit": "9715f4d",
+    "run": "20261230-223738-region-statrs-stacked-statrs-14r5",
+    "tdir": "t3",
+    "file": "src/distribution/binomial/mod.rs"
+  },
+  {
+    "target": "onesample_birnbaum_tingey_onesided_pvalue",
+    "speedup": 1.502,
+    "worst": 1.364,
+    "origNs": 11236.3281,
+    "candNs": 7391.1133,
+    "proofScope": "conditional",
+    "trustedSpecs": [
+      "Option::map_or",
+      "Option::map_or_else"
+    ],
+    "blackBoxes": [
+      "ln_factorial"
+    ],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [],
+    "changed": [
+      "stats_tests::ks_test::fn ln_factorial_table",
+      "stats_tests::ks_test::fn onesample_birnbaum_tingey_onesided_pvalue"
+    ],
+    "exposed": [
+      "onesample_birnbaum_tingey_onesided_pvalue"
+    ],
+    "commit": "55ca899",
+    "run": "20261229-232002-region-statrs-stacked-statrs-0ydv",
+    "tdir": "t3",
+    "file": "src/stats_tests/ks_test.rs"
+  },
+  {
+    "target": "digamma",
+    "speedup": 1.249,
+    "worst": 1.24,
+    "origNs": 848.5513,
+    "candNs": 675.1609,
+    "proofScope": "all-inputs",
+    "trustedSpecs": [],
+    "blackBoxes": [],
+    "ieeeModel": [
+      "f64"
+    ],
+    "floatBounds": [
+      {
+        "bound": "exists | z : f64 | (if vdg_special (x) || cmp_le (12.0f64 , vdg_arg (x)) { same (z , vdg_arg (x)) } else { rabs (fval (z) - (25 as real) / (2 as real)) <= (1 as real) / (2 as real) && fin (z) }) && # [trigger] vdg_shifted (vdg_arg (x) , z) && exists | s : f64 | (if vdg_special (x) { same (s , vdg (x)) } else if fin (fln (z)) { rabs (fval (s) - vdg_real (vdg_arg (x) , z)) <= vdg_err (vdg_arg (x) , z) && fin (s) } else { same (s , fln (z)) }) && same (r , # [trigger] vdg_result (x , s))",
+        "fn": "digamma",
+        "output": "r"
+      }
+    ],
+    "changed": [
+      "function::gamma::fn digamma",
+      "function::gamma::fn digamma_pos",
+      "function::gamma::fn digamma_tail",
+      "function::gamma::fn recip_sum4"
+    ],
+    "exposed": [
+      "digamma"
+    ],
+    "commit": "79a3cc6",
+    "run": "20261231-044133-region-statrs-stacked-statrs-gs72",
+    "tdir": "t1",
+    "file": "src/function/gamma.rs"
+  }
+]

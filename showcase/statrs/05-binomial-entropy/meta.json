@@ -1,0 +1,37 @@
+{
+  "target": "Binomial::entropy",
+  "speedup": 1.889,
+  "worst": 1.889,
+  "origNs": 22845.5391,
+  "candNs": 12091.6328,
+  "proofScope": "conditional",
+  "trustedSpecs": [
+    "Option::map_or",
+    "Option::map_or_else"
+  ],
+  "blackBoxes": [
+    "ln_factorial"
+  ],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [
+    {
+      "bound": "exists | s : f64 | # [trigger] binent_wit (s) && same (s , if binent_degenerate (vopt_field_Binomial_p (* self)) { 0.0f64 } else { binent_fold (vopt_field_Binomial_p (* self) , vopt_field_Binomial_n (* self) , (vopt_field_Binomial_n (* self) + 1) as nat) }) && r == Some (s)",
+      "fn": "Binomial::entropy",
+      "output": "r"
+    }
+  ],
+  "changed": [
+    "distribution::binomial::fn entropy_sum",
+    "distribution::binomial::fn ln_factorial_cached",
+    "distribution::binomial::impl Distribution < f64 > for Binomial fn entropy"
+  ],
+  "exposed": [
+    "Binomial::entropy"
+  ],
+  "commit": "9715f4d",
+  "run": "20261230-223738-region-statrs-stacked-statrs-14r5",
+  "tdir": "t3",
+  "file": "src/distribution/binomial/mod.rs"
+}

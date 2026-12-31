@@ -1,0 +1,37 @@
+{
+  "target": "checked_multinomial",
+  "speedup": 2.71,
+  "worst": 2.702,
+  "origNs": 175.2676,
+  "candNs": 64.8677,
+  "proofScope": "conditional",
+  "trustedSpecs": [
+    "Option::map_or",
+    "Option::map_or_else"
+  ],
+  "blackBoxes": [
+    "ln_factorial"
+  ],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [
+    {
+      "bound": "exists | v : f64 | same (v , ffloor (fadd (0.5f64 , fexp (cm_log_seq (n , ni @))))) && r == (if cm_count (ni @) == n as int { Some (v) } else { None })",
+      "fn": "checked_multinomial",
+      "output": "r"
+    }
+  ],
+  "changed": [
+    "function::factorial::fn checked_multinomial",
+    "function::factorial::fn ln_factorial_large",
+    "function::factorial::fn sum_and_ln_cached"
+  ],
+  "exposed": [
+    "checked_multinomial"
+  ],
+  "commit": "c8324fe",
+  "run": "20261230-223738-region-statrs-stacked-statrs-14r5",
+  "tdir": "t2",
+  "file": "src/function/factorial.rs"
+}

@@ -1,0 +1,72 @@
+   46:     ensures crate::vopt_ieee64::canon(r) == crate::vopt_ieee64::canon(vopt_box_ln_factorial(x))
+   95: pub uninterp spec fn vopt_box_ln_factorial(x: u64) -> f64;
+   96: pub open spec fn cm_lnf(x: u64) -> f64 { canon(vopt_box_ln_factorial(x)) }
+   97: pub open spec fn cm_count(s: Seq<u64>) -> int
+   98:     decreases s.len()
+  100: pub open spec fn cm_log_seq(n: u64, s: Seq<u64>) -> f64
+  101:     decreases s.len()
+  103: pub open spec fn cm_log_real(n: u64, s: Seq<u64>) -> real
+  104:     decreases s.len()
+  106: pub open spec fn cm_abs_sum(n: u64, s: Seq<u64>) -> real
+  107:     decreases s.len()
+  111: spec fn cm_state(init: (u64, f64), s: Seq<u64>, a: (u64, f64)) -> bool {
+  113:     &&& forall|n: u64| same(init.1, #[trigger] cm_lnf(n)) ==> same(a.1, cm_log_seq(n, s))
+  118: spec fn cm_step<F: FnMut((u64, f64), &u64) -> (u64, f64)>(f: F) -> bool {
+  119:     &&& forall|a: (u64, f64), x: &u64| a.0 + *x <= u64::MAX ==> #[trigger] f.requires((a, x))
+  120:     &&& forall|a: (u64, f64), x: &u64, r: (u64, f64)| #[trigger] f.ensures((a, x), r) ==>
+  124: proof fn lemma_cm_count_take(s: Seq<u64>, k: int)
+  125:     requires 0 <= k <= s.len()
+  126:     ensures 0 <= cm_count(s.take(k)) <= cm_count(s)
+  127:     decreases s.len()
+  130:         assert(s.take(k) =~= s);
+  136:         assert(s.drop_last().take(k) =~= s.take(k));
+  140: proof fn lemma_cm_take_push(s: Seq<u64>, k: int)
+  141:     requires 0 <= k < s.len()
+  142:     ensures
+  145:         forall|n: u64| #[trigger] cm_log_seq(n, s.take(k + 1)) == fsub(cm_log_seq(n, s.take(k)), cm_lnf(s[k])),
+  147:     assert(s.take(k + 1).drop_last() =~= s.take(k));
+  150: proof fn lemma_cm_prefix<F: FnMut((u64, f64), &u64) -> (u64, f64)>(
+  153:     requires
+  157:     ensures
+  159:     decreases j
+  165:         assert(f.ensures((bs[j - 1], items[j - 1]), bs[j]));
+  166:         assert(*items[j - 1] == s[j - 1]);
+  168:         assert(s.take(0).len() == 0);
+  172: broadcast proof fn lemma_cm_fold_requires<F: FnMut((u64, f64), &u64) -> (u64, f64)>(
+  175:     requires
+  178:     ensures
+  182:     assert forall|bs: Seq<(u64, f64)>| (#[trigger] fold_prefix(items, produces, init, f, bs)
+  184:         implies f.requires((bs.last(), items[bs.len() - 1])) by
+  190:         assert(*items[k] == s[k]);
+  194: broadcast proof fn lemma_cm_fold_post<F: FnMut((u64, f64), &u64) -> (u64, f64)>(
+  197:     requires
+  200:     ensures
+  207:     assert(s.take(items.len() as int) =~= s);
+  214:     requires
+  216:     ensures
+  217:         exists|v: f64| same(v, ffloor(fadd(0.5f64, fexp(cm_log_seq(n, ni@))))) && r == (if cm_count(ni@) == n as int { Some(v) } else { None }),
+  223:         assert(ni@.as_ref().unref() =~= ni@);
+  228:             requires acc.0 + x <= u64::MAX
+  229:             ensures q.0 == acc.0 + x, same(q.1, fsub(acc.1, cm_lnf(x)))
+  237:         assert(canon(cm_lnf(n)) == cm_lnf(n));
+  238:         assert(same(ret, cm_log_seq(n, ni@)));
+  239:         assert(sum as int == cm_count(ni@));
+  241:         assert(same(w, w));
+  242:         assert forall|v: f64| #[trigger] canon(v) == canon(w) implies same(v, ffloor(fadd(0.5f64, fexp(cm_log_seq(n, ni@))))) by {}
+  264:     ensures
+  276:     requires
+  278:     ensures
+  290:         invariant
+  295:             forall|j: int| 0 <= j < LN_CACHE_SLOTS && (#[trigger] slots@[j]).0 % 16 == j
+  303:             assert(x == ni@[i]);
+  304:             assert(cm_log_seq(n, ni@.take(i + 1)) == fsub(cm_log_seq(n, ni@.take(i)), cm_lnf(x)));
+  320:         assert(same(ln_x, cm_lnf(x)));
+  323:     proof { assert(ni@.take(ni@.len() as int) =~= ni@); }
+  352:         assert!((FCACHE[0] - 1.0).abs() < f64::EPSILON);
+  353:         assert!((FCACHE[1] - 1.0).abs() < f64::EPSILON);
+  354:         assert!((FCACHE[2] - 2.0).abs() < f64::EPSILON);
+  355:         assert!((FCACHE[3] - 6.0).abs() < f64::EPSILON);
+  356:         assert!((FCACHE[4] - 24.0).abs() < f64::EPSILON);
+  357:         assert!((FCACHE[70] - 1197857166996989e85).abs() < f64::EPSILON);
+  358:         assert!((FCACHE[170] - 7257415615307994e291).abs() < f64::EPSILON);
+  426:         assert!(checked_multinomial(1, &[1, 1]).is_none());

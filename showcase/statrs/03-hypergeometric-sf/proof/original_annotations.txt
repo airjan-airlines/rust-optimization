@@ -1,0 +1,39 @@
+   16: pub uninterp spec fn vopt_box_ln_factorial(x: u64) -> f64;
+   17: pub open spec fn hyp_sf_lnf(x: int) -> f64 { canon(vopt_box_ln_factorial(x as u64)) }
+   18: pub open spec fn hyp_sf_lnbin(n: int, k: int) -> f64 { fsub(fsub(hyp_sf_lnf(n), hyp_sf_lnf(k)), hyp_sf_lnf(n - k)) }
+   19: pub open spec fn hyp_sf_min(n: int, s: int, d: int) -> int { if d + s >= n { d + s - n } else { 0 } }
+   20: pub open spec fn hyp_sf_max(s: int, d: int) -> int { if s <= d { s } else { d } }
+   21: pub open spec fn hyp_sf_term(n: int, s: int, d: int, i: int) -> f64 {
+   24: pub open spec fn hyp_sf_sum(n: int, s: int, d: int, x: int, hi: int) -> f64
+   25:     decreases hi - x
+   29: pub open spec fn hyp_sf_exact(n: int, s: int, d: int, x: int) -> f64 {
+   34: pub open spec fn hyp_sf_rsum(n: int, s: int, d: int, x: int, hi: int) -> real
+   35:     decreases hi - x
+   39: pub open spec fn hyp_sf_rabs_sum(n: int, s: int, d: int, x: int, hi: int) -> real
+   40:     decreases hi - x
+   44: pub open spec fn hyp_sf_summable(n: int, s: int, d: int, x: int, hi: int) -> bool {
+   46:         && (forall|i: int| x < i <= hi ==> fin(#[trigger] hyp_sf_term(n, s, d, i)))
+   50: pub closed spec fn vopt_field_Hypergeometric_draws(x: Hypergeometric) -> u64 { x.draws }
+   51: pub closed spec fn vopt_field_Hypergeometric_population(x: Hypergeometric) -> u64 { x.population }
+   52: pub closed spec fn vopt_field_Hypergeometric_successes(x: Hypergeometric) -> u64 { x.successes }
+   55: proof fn lemma_hyp_sf_partial(bs: Seq<f64>, n: int, s: int, d: int, x: int, m: nat)
+   56:     requires
+   59:         forall|j: int| 0 <= j < bs.len() - 1 ==> same(#[trigger] bs[j + 1], fadd(bs[j], hyp_sf_term(n, s, d, x + 1 + j))),
+   60:     ensures
+   62:     decreases m
+   67:         assert(same(bs[(m - 1) + 1], fadd(bs[m - 1], hyp_sf_term(n, s, d, x + 1 + (m - 1)))));
+   71: broadcast proof fn lemma_hyp_sf_fold<F: FnMut(f64, u64) -> f64>(
+   73:     requires
+   76:         forall|j: int| 0 <= j < items.len() ==> #[trigger] items[j] == x + 1 + j,
+   77:         forall|a: f64, i: u64, o: f64| #[trigger] f.ensures((a, i), o) ==> same(o, fadd(a, hyp_sf_term(n, s, d, i as int))),
+   78:     ensures
+   83:     assert forall|j: int| 0 <= j < bs.len() - 1 implies same(#[trigger] bs[j + 1], fadd(bs[j], hyp_sf_term(n, s, d, x + 1 + j))) by {
+   84:         assert(items[j] == x + 1 + j);
+   85:         assert(f.ensures((bs[j], items[j]), bs[j + 1]));
+  350:         requires
+  354:         ensures
+  368:                 requires
+  374:                 ensures
+  401:         requires
+  403:         ensures
+  423:         ensures

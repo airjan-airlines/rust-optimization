@@ -1,0 +1,47 @@
+  102: pub uninterp spec fn vopt_box_ln_factorial(x: u64) -> f64;
+  104: pub open spec fn ks_lnf(x: int) -> f64 { canon(vopt_box_ln_factorial(x as u64)) }
+  106: pub open spec fn ks_to_u64(x: f64) -> int { choose|k: int| res_to_int(x, k, 0, u64::MAX as int) }
+  108: pub open spec fn ks_to_i32(x: f64) -> int { choose|k: int| res_to_int(x, k, i32::MIN as int, i32::MAX as int) }
+  110: pub open spec fn ks_binomial(n: int, k: int) -> f64 {
+  115: pub open spec fn ks_last(d: f64, n: f64) -> int { ks_to_u64(ffloor(fmul(n, fsub(1.0f64, d)))) }
+  117: pub open spec fn ks_term(d: f64, n: f64, j: int) -> f64 {
+  123: pub open spec fn ks_sum(d: f64, n: f64, k: nat) -> f64 decreases k {
+  128: proof fn lemma_to_int_unique(x: f64, a: int, b: int, lo: int, hi: int)
+  129:     requires
+  132:     ensures
+  137: broadcast proof fn lemma_cast_u64(x: f64, k: u64)
+  138:     requires
+  140:     ensures
+  146:     assert(res_to_int(x, k as int, 0, u64::MAX as int));
+  147:     assert(res_to_int(canon(x), k as int, 0, u64::MAX as int));
+  152: broadcast proof fn lemma_cast_i32(x: f64, k: i32)
+  153:     requires
+  155:     ensures
+  160:     assert(res_to_int(x, k as int, i32::MIN as int, i32::MAX as int));
+  167:     requires
+  171:     ensures
+  173:         forall|i: int| 0 <= i <= low_end ==> canon(#[trigger] table@[i]) == ks_lnf(i),
+  174:         forall|i: int| low_end < i <= n - gap ==> canon(#[trigger] table@[i]) == ks_lnf(i + gap),
+  178:         invariant
+  181:             forall|k: int| 0 <= k < it.seq().len() ==> #[trigger] it.seq()[k] == k,
+  183:             forall|i: int| 0 <= i < table@.len() ==> canon(#[trigger] table@[i]) == ks_lnf(i),
+  185:         proof { assert(it.seq()[it.index() as int] == k); }
+  189:         invariant
+  194:             forall|i: int| 0 <= i <= low_end ==> canon(#[trigger] table@[i]) == ks_lnf(i),
+  195:             forall|i: int| low_end < i < table@.len() ==> canon(#[trigger] table@[i]) == ks_lnf(i + gap),
+  203:     requires
+  207:     ensures
+  228:         invariant
+  242:             forall|i: int| 0 <= i <= low_end ==> canon(#[trigger] ln_fact@[i]) == ks_lnf(i),
+  243:             forall|i: int| low_end < i <= high_end ==> canon(#[trigger] ln_fact@[i]) == ks_lnf(i + gap),
+  246:             forall|k: int| 0 <= k < it.seq().len() ==> #[trigger] it.seq()[k] == k,
+  251:             assert(it.seq()[it.index() as int] == j);
+  252:             assert(j == it.index());
+  253:             assert(j as i32 == j);
+  263:             assert(canon(binomial) == ks_binomial(size as int, j as int));
+  894:         assert!(statistic.is_nan());
+  895:         assert!(pvalue.is_nan());
+ 1231:         assert!(statistic.is_nan());
+ 1232:         assert!(pvalue.is_nan());
+ 1243:         assert!(statistic.is_nan());
+ 1244:         assert!(pvalue.is_nan());

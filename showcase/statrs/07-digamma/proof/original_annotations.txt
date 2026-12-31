@@ -1,0 +1,344 @@
+  380:     ensures
+  381:         exists|z: f64| (if vdg_special(x) || cmp_le(12.0f64, vdg_arg(x)) { same(z, vdg_arg(x)) } else { rabs(fval(z) - (25 as real) / (2 as real)) <= (1 as real) / (2 as real) && fin(z) }) && #[trigger] vdg_shifted(vdg_arg(x), z) && exists|s: f64| (if vdg_special(x) { same(s, vdg(x)) } else if fin(fln(z)) { rabs(fval(s) - vdg_real(vdg_arg(x), z)) <= vdg_err(vdg_arg(x), z) && fin(s) } else { same(s, fln(z)) }) && same(r, #[trigger] vdg_result(x, s)),
+  382:     decreases (if cmp_lt(x, 0.0f64) { 1nat } else { 0nat }),
+  429:         invariant c == 12.0f64, dg_loop_inv(x, n, z, result),
+  430:         decreases 12 - n,
+  450:     proof { assert(canon(result) == vdg_finish(res0, z)); }
+  456: pub open spec fn vdg_neg_inf() -> f64 { choose|f: f64| vstd::float::FloatBitsProperties::to_bits_spec(&f) == 0xfff0_0000_0000_0000u64 }
+  458: pub open spec fn vdg_pi() -> f64 { choose|f: f64| vstd::float::FloatBitsProperties::to_bits_spec(&f) == 0x4009_21fb_5444_2d18u64 }
+  462: pub open spec fn vdg_finish(res: f64, z: f64) -> f64 {
+  476: pub open spec fn vdg_loop(res: f64, z: f64, fuel: nat) -> f64
+  477:     decreases fuel
+  486: pub open spec fn vdg_pos(x: f64) -> f64 {
+  494: pub open spec fn vdg_reflect(x: f64) -> f64 { fdiv(vdg_pi(), ftan(fmul(fneg(vdg_pi()), x))) }
+  496: pub open spec fn vdg_pole(x: f64) -> bool { cmp_le(x, 0.0f64) && cmp_eq(ffloor(x), x) }
+  497: pub open spec fn vdg(x: f64) -> f64 {
+  506: pub open spec fn vdg_special(x: f64) -> bool {
+  510: pub open spec fn vdg_arg(x: f64) -> f64 { if cmp_lt(x, 0.0f64) { fsub(1.0f64, x) } else { x } }
+  512: pub open spec fn vdg_result(x: f64, s: f64) -> f64 {
+  518: pub open spec fn vdg_recips(y: real, n: nat) -> real
+  519:     decreases n
+  524: pub open spec fn vdg_asym(w: real) -> real {
+  531: pub open spec fn vdg_near(d: real, k: nat) -> nat
+  532:     decreases k
+  537: pub open spec fn vdg_steps(y: f64, z: f64) -> nat { vdg_near(fval(z) - fval(y), 12) }
+  539: pub open spec fn vdg_shifted(y: f64, z: f64) -> bool {
+  543: pub open spec fn vdg_real(y: f64, z: f64) -> real {
+  549: pub open spec fn vdg_err(y: f64, z: f64) -> real {
+  559: proof fn dg_consts()
+  560:     ensures
+  567:     assert(pow2(53) == 9007199254740992nat) by (compute_only);
+  570:     assert(pow2(106) == 9007199254740992nat * 9007199254740992nat);
+  572:     assert(u * u * (t as real) == 1.0real) by (nonlinear_arith)
+  573:         requires (9007199254740992 as real) * u == 1.0real, t == 9007199254740992nat * 9007199254740992nat;
+  574:     assert((1 as real) / ((t * a) as real) <= u * u) by (nonlinear_arith) requires u * u * (t as real) == 1.0real, a >= 1, t >= 1;
+  575:     assert((1 as real) / ((t * b) as real) <= u * u) by (nonlinear_arith) requires u * u * (t as real) == 1.0real, b >= 1, t >= 1;
+  577:     assert(pow2(64) == 0x1_0000_0000_0000_0000nat) by (compute_only);
+  578:     assert(pow2(971) == 2 * pow2(970));
+  579:     assert(pow2(970) >= 0x1_0000_0000_0000_0000) by (nonlinear_arith) requires pow2(970) == 0x1_0000_0000_0000_0000 * pow2(906), pow2(906) >= 1;
+  582: proof fn dg_abs_mul(a: real, b: real, ma: real, mb: real)
+  583:     requires rabs(a) <= ma, rabs(b) <= mb,
+  584:     ensures rabs(a * b) <= ma * mb,
+  586:     assert(rabs(a * b) == rabs(a) * rabs(b)) by (nonlinear_arith);
+  587:     assert(rabs(a) * rabs(b) <= ma * mb) by (nonlinear_arith) requires 0.0real <= rabs(a) <= ma, 0.0real <= rabs(b) <= mb;
+  590: proof fn dg_add(x: f64, y: f64)
+  591:     requires fin(x), fin(y), rabs(fval(x) + fval(y)) < OVF(),
+  592:     ensures fin(fadd(x, y)), fval(fadd(x, y)) == rnd(fval(x) + fval(y)),
+  596: proof fn dg_sub(x: f64, y: f64)
+  597:     requires fin(x), fin(y), rabs(fval(x) - fval(y)) < OVF(),
+  598:     ensures fin(fsub(x, y)), fval(fsub(x, y)) == rnd(fval(x) - fval(y)),
+  602: proof fn dg_mul(x: f64, y: f64)
+  603:     requires fin(x), fin(y), rabs(fval(x) * fval(y)) < OVF(),
+  604:     ensures fin(fmul(x, y)), fval(fmul(x, y)) == rnd(fval(x) * fval(y)),
+  609: proof fn dg_div(x: f64, y: f64)
+  610:     requires fin(x), fin(y), fval(y) != 0.0real, rabs(fval(x) / fval(y)) < OVF(),
+  611:     ensures fin(fdiv(x, y)), fval(fdiv(x, y)) == rnd(fval(x) / fval(y)),
+  617: proof fn dg_lit(x: f64, b: u64, e: u64, m: u64, k: nat, q: nat)
+  618:     requires vstd::float::FloatBitsProperties::to_bits_spec(&x) == b, (b >> 52u64) & 0x7ffu64 == e,
+  620:     ensures fval(x) * (q as real) == ((m + 0x10_0000_0000_0000) as real),
+  627:     assert(a * (1.0real / r) * r == a) by (nonlinear_arith) requires r >= 1.0real;
+  630: proof fn dg_lits()
+  631:     ensures
+  638:     assert(pow2(49) == 0x2_0000_0000_0000nat) by (compute_only);
+  639:     assert(pow2(46) == 0x4000_0000_0000nat) by (compute_only);
+  640:     assert(pow2(45) == 0x2000_0000_0000nat) by (compute_only);
+  641:     assert(pow2(72) == 0x100_0000_0000_0000_0000nat) by (compute_only);
+  642:     assert(((0x4028000000000000u64 >> 52u64) & 0x7ffu64) == 1026u64 && (0x4028000000000000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0x8000000000000u64) by (compute);
+  644:     assert(((0x405e000000000000u64 >> 52u64) & 0x7ffu64) == 1029u64 && (0x405e000000000000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0xe000000000000u64) by (compute);
+  646:     assert(((0x406f800000000000u64 >> 52u64) & 0x7ffu64) == 1030u64 && (0x406f800000000000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0xf800000000000u64) by (compute);
+  648:     assert(((0x406e000000000000u64 >> 52u64) & 0x7ffu64) == 1030u64 && (0x406e000000000000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0xe000000000000u64) by (compute);
+  650:     assert(((0x4060800000000000u64 >> 52u64) & 0x7ffu64) == 1030u64 && (0x4060800000000000u64 & 0xF_FFFF_FFFF_FFFFu64) == 0x0800000000000u64) by (compute);
+  652:     assert(((0x3eb0c6f7a0b5ed8du64 >> 52u64) & 0x7ffu64) == 1003u64 && (0x3eb0c6f7a0b5ed8du64 & 0xF_FFFF_FFFF_FFFFu64) == 0x0c6f7a0b5ed8du64) by (compute);
+  659: spec fn ap(x: f64, e: real, m: real, k: real) -> bool {
+  663: proof fn ap_size(x: f64, e: real, m: real, k: real)
+  664:     requires ap(x, e, m, k),
+  665:     ensures rabs(fval(x)) <= m + 0.00001real, k * U() <= 0.00001real,
+  668:     assert(k * U() <= 0.00001real) by (nonlinear_arith) requires 0.0real <= k <= 10.0real, 0.0real < U() <= 0.000000000000001real;
+  671: proof fn ap_round(o: f64, v: real, e: real, m: real, k0: real, k: real)
+  672:     requires fin(o), rabs(fval(o) - v) <= U() * rabs(v) + U() * U(), rabs(v - e) <= k0 * U(), rabs(e) <= m,
+  674:     ensures ap(o, e, m, k),
+  678:     assert(k0 * u <= 0.0001real) by (nonlinear_arith) requires 0.0real <= k0 <= 10.0real, 0.0real < u <= 0.000000000000001real;
+  679:     assert(u * rabs(v) <= u * (m + 0.0001real)) by (nonlinear_arith) requires rabs(v) <= m + 0.0001real, 0.0real < u;
+  680:     assert(u * u <= 0.0001real * u) by (nonlinear_arith) requires 0.0real < u <= 0.000000000000001real;
+  681:     assert(k0 * u + u * (m + 0.0001real) + 0.0001real * u <= k * u) by (nonlinear_arith) requires k0 + m + 0.001real <= k, 0.0real < u;
+  684: proof fn ap_add(x: f64, y: f64, ex: real, ey: real, mx: real, my: real, kx: real, ky: real, m: real, k: real)
+  685:     requires ap(x, ex, mx, kx), ap(y, ey, my, ky), mx + my <= m <= 1.0real, kx + ky + m + 0.001real <= k <= 10.0real,
+  686:     ensures ap(fadd(x, y), ex + ey, m, k),
+  690:     assert((kx + ky) * U() == kx * U() + ky * U()) by (nonlinear_arith);
+  691:     assert(U() * U() >= 0.0real) by (nonlinear_arith);
+  695: proof fn ap_sub(x: f64, y: f64, ex: real, ey: real, mx: real, my: real, kx: real, ky: real, m: real, k: real)
+  696:     requires ap(x, ex, mx, kx), ap(y, ey, my, ky), mx + my <= m <= 1.0real || (0.0real <= ex <= m && 0.0real <= ey <= m <= 1.0real), kx + ky + m + 0.001real <= k <= 10.0real,
+  697:     ensures ap(fsub(x, y), ex - ey, m, k),
+  701:     assert((kx + ky) * U() == kx * U() + ky * U()) by (nonlinear_arith);
+  702:     assert(U() * U() >= 0.0real) by (nonlinear_arith);
+  706: proof fn dg_dist(a: real, b: real, u: real)
+  707:     ensures a * (b * u) == (a * b) * u,
+  708: { assert(a * (b * u) == (a * b) * u) by (nonlinear_arith); }
+  710: proof fn dg_expand(x: real, y: real, ex: real, ey: real, dx: real, dy: real)
+  711:     requires dx == x - ex, dy == y - ey,
+  712:     ensures x * y - ex * ey == ex * dy + dx * ey + dx * dy,
+  714:     assert((ex + dx) * (ey + dy) == ex * ey + ex * dy + dx * ey + dx * dy) by (nonlinear_arith);
+  717: proof fn ap_ku(k: real)
+  718:     requires 0.0real <= k <= 10.0real,
+  719:     ensures 0.0real <= k * U() <= 0.00001real, k * U() <= 10.0real * U(),
+  722:     assert(0.0real <= k * U() <= 10.0real * U()) by (nonlinear_arith) requires 0.0real <= k <= 10.0real, 0.0real < U();
+  725: proof fn ap_mul(x: f64, y: f64, ex: real, ey: real, mx: real, my: real, kx: real, ky: real, m: real, k: real)
+  726:     requires ap(x, ex, mx, kx), ap(y, ey, my, ky), mx * my <= m <= 1.0real, mx * ky + my * kx + m + 0.002real <= k <= 10.0real,
+  727:     ensures ap(fmul(x, y), ex * ey, m, k),
+  743:     assert((kx * u) * my == my * (kx * u)) by (nonlinear_arith);
+  744:     assert(p * u + q * u + 0.001real * u == k0 * u) by (nonlinear_arith) requires k0 == p + q + 0.001real;
+  745:     assert(p >= 0.0real) by (nonlinear_arith) requires p == mx * ky, mx >= 0.0real, ky >= 0.0real;
+  746:     assert(q >= 0.0real) by (nonlinear_arith) requires q == my * kx, my >= 0.0real, kx >= 0.0real;
+  752: proof fn ap_inv(c: f64, m: real)
+  753:     requires fin(c), 12.0real <= fval(c) <= 1000.0real, 1.0real <= m * fval(c), 0.0real <= m <= 1.0real,
+  754:     ensures ap(fdiv(1.0f64, c), 1.0real / fval(c), m, m + 0.001real),
+  758:     assert(0.0real < 1.0real / v <= m) by (nonlinear_arith) requires 12.0real <= v, 1.0real <= m * v;
+  766: spec fn dg_corr(i: real) -> real {
+  772: spec fn dg_corr_f(r: f64) -> f64 {
+  778: proof fn dg_corr_f_err(r: f64, i: real)
+  779:     requires ap(r, i, 0.091real, 1.0real),
+  780:     ensures ap(dg_corr_f(r), dg_corr(i), 0.0007real, 0.025real),
+  812: proof fn dg_combine(l: real, hf: real, a: real, v: real, b: real, qf: real, f: real, h: real, s: real, q: real, e: real)
+  813:     requires
+  819:     ensures
+  825:     assert(e * u <= 0.00001real) by (nonlinear_arith) requires 0.0real <= e <= 1000000000.0real, 0.0real < u <= 0.000000000000001real;
+  828:     assert(m1 <= al + 0.05real);
+  830:     assert(m2 <= 1.0001real * al + s + 0.06real);
+  832:     assert(m3 <= 1.0002real * al + 1.0001real * s + 0.07real);
+  835:     assert(u * m1 + u * m2 + u * m3 == u * m) by (nonlinear_arith) requires m == m1 + m2 + m3;
+  836:     assert(u * m <= u * c) by (nonlinear_arith) requires m <= c, 0.0real < u;
+  838:     assert(u * c + 0.625real * u + e * u <= u * g) by (nonlinear_arith) requires c + 0.625real + e <= g, 0.0real < u;
+  841: proof fn dg_umul(m: real)
+  842:     requires 0.0real <= m,
+  843:     ensures 0.0real <= U() * m <= 0.00001real * m,
+  846:     assert(0.0real <= U() * m <= 0.00001real * m) by (nonlinear_arith) requires 0.0real <= m, 0.0real < U() <= 0.00001real;
+  850: proof fn dg_finish_err(res: f64, z: f64, i: real, s: real, e: real)
+  851:     requires fin(fln(z)), fin(res), ap(fdiv(1.0f64, z), i, 0.091real, 1.0real),
+  853:     ensures ({
+  863:     assert(ap(0.5f64, 0.5real, 0.5real, 0.0real));
+  873:     assert(e * U() <= 0.00001real) by (nonlinear_arith) requires 0.0real <= e <= 1000000000.0real, 0.0real < U() <= 0.000000000000001real;
+  882: proof fn dg_nonfin(l: f64, h: f64, res: f64, q: f64)
+  883:     requires !fin(l), l == canon(l), fin(h), fin(res), fin(q),
+  884:     ensures fsub(fadd(res, fsub(l, h)), q) == l, fsub(fsub(fsub(l, h), res), q) == l,
+  891: proof fn dg_nonfin_sub(l: f64, h: f64)
+  892:     requires !fin(l), l == canon(l), fin(h),
+  893:     ensures fsub(l, h) == l,
+  899: proof fn dg_canon_ln(z: f64) ensures fln(z) == canon(fln(z)) { lemma_cnan(); }
+  904: spec fn dg_main(y: f64, z: f64, s: f64) -> bool {
+  910: proof fn dg_near(d: real, k: nat, n: nat)
+  911:     requires n <= k, -0.5real < d - (n as real) < 0.5real,
+  912:     ensures vdg_near(d, k) == n,
+  913:     decreases k,
+  918: proof fn dg_asym(w: real)
+  919:     requires w > 0.0real,
+  920:     ensures vdg_asym(w) == 0.5real * (1.0real / w) + dg_corr(1.0real / w),
+  922:     assert(1.0real / (w * w) == (1.0real / w) * (1.0real / w)) by (nonlinear_arith) requires w > 0.0real;
+  923:     assert(1.0real / (2.0real * w) == 0.5real * (1.0real / w)) by (nonlinear_arith) requires w > 0.0real;
+  926: proof fn dg_inv_pos(z: real, m: real)
+  927:     requires 0.0real < m <= z,
+  928:     ensures 0.0real < 1.0real / z <= 1.0real / m, z * (1.0real / z) == 1.0real,
+  930:     assert(0.0real < 1.0real / z <= 1.0real / m && z * (1.0real / z) == 1.0real) by (nonlinear_arith) requires 0.0real < m <= z;
+  934: proof fn dg_inv_diff(z: real, w: real, d: real, c: real)
+  935:     requires 0.0real < z, 0.0real < w, rabs(z - w) <= d, d <= c * (z * w),
+  936:     ensures rabs(1.0real / z - 1.0real / w) <= c,
+  939:     assert(p > 0.0real) by (nonlinear_arith) requires p == z * w, z > 0.0real, w > 0.0real;
+  940:     assert(1.0real / z - 1.0real / w == (w - z) / p) by (nonlinear_arith) requires p == z * w, z > 0.0real, w > 0.0real;
+  942:     assert(-c <= x / p <= c) by (nonlinear_arith) requires p > 0.0real, -(c * p) <= x <= c * p;
+  946: proof fn dg_recip_tail(z: f64, w: real)
+  947:     requires fin(z), 12.0real <= fval(z), w > 0.0real, w == fval(z) || rabs(fval(z) - w) <= 95.0real * U(),
+  948:     ensures ap(fdiv(1.0f64, z), 1.0real / w, 0.091real, 1.0real),
+  952:     assert(w >= 11.9real);
+  954:     assert(1.0real / 11.9real <= 0.091real);
+  958:         assert(p >= 142.0real) by (nonlinear_arith) requires p == zv * w, zv >= 12.0real, w >= 11.9real;
+  959:         assert(95.0real * u <= c * p) by (nonlinear_arith) requires c == 0.7real * u, p >= 142.0real, u > 0.0real;
+  967: spec fn dg_tail_ok(z: f64, i: real, s: real, e: real, f: f64) -> bool {
+  973: proof fn dg_low(y: f64, n: nat, z: f64, f: f64, s: real, e: real)
+  974:     requires fin(y), 0.0000001real <= fval(y) < 12.0real, n <= 12, fin(z), 12.0real <= fval(z) <= 13.0real,
+  978:     ensures dg_main(y, z, f),
+  987:     assert(p > 0.0real) by { dg_inv_pos(yv, 0.0000001real); }
+  988:     assert(4.0real / yv == 4.0real * p) by (nonlinear_arith) requires p == 1.0real / yv, yv > 0.0real;
+  991:     assert(u * g <= 4.0real * u * k) by (nonlinear_arith) requires g <= 4.0real * k, u > 0.0real;
+  994: proof fn dg_high(y: f64, f: f64)
+  995:     requires cmp_le(12.0f64, y), dg_tail_ok(y, if isinf(y) { 0.0real } else { 1.0real / fval(y) }, 0.0real, 0.0real, f),
+  996:     ensures dg_main(y, y, f), ap(fdiv(1.0f64, y), if isinf(y) { 0.0real } else { 1.0real / fval(y) }, 0.091real, 1.0real),
+ 1002:     assert(vdg_recips(fval(y), 0) == 0.0real);
+ 1004:     assert(dg_corr(0.0real) == 0.0real) by (nonlinear_arith);
+ 1008:     assert(u * g <= 4.0real * u * k) by (nonlinear_arith) requires g <= 4.0real * k, u > 0.0real;
+ 1011: proof fn dg_high_recip(y: f64)
+ 1012:     requires cmp_le(12.0f64, y),
+ 1013:     ensures ap(fdiv(1.0f64, y), if isinf(y) { 0.0real } else { 1.0real / fval(y) }, 0.091real, 1.0real),
+ 1021: proof fn dg_recips_bounds(y: real, n: nat)
+ 1022:     requires 0.0real < y, n <= 12,
+ 1023:     ensures 0.0real <= vdg_recips(y, n), vdg_recips(y, n) <= (if n > 0 { 1.0real / y } else { 0.0real }) + dg_hh(n), dg_hh(n) <= 3.02real,
+ 1024:     decreases n,
+ 1035: spec fn dg_hh(n: nat) -> real
+ 1036:     decreases n
+ 1041: proof fn dg_hh_vals()
+ 1042:     ensures
+ 1056:     assert(dg_hh(2) == dg_hh(1) + 1.0real / 1.0real);
+ 1057:     assert(dg_hh(3) == dg_hh(2) + 1.0real / 2.0real);
+ 1058:     assert(dg_hh(4) == dg_hh(3) + 1.0real / 3.0real);
+ 1059:     assert(dg_hh(5) == dg_hh(4) + 1.0real / 4.0real);
+ 1060:     assert(dg_hh(6) == dg_hh(5) + 1.0real / 5.0real);
+ 1061:     assert(dg_hh(7) == dg_hh(6) + 1.0real / 6.0real);
+ 1062:     assert(dg_hh(8) == dg_hh(7) + 1.0real / 7.0real);
+ 1063:     assert(dg_hh(9) == dg_hh(8) + 1.0real / 8.0real);
+ 1064:     assert(dg_hh(10) == dg_hh(9) + 1.0real / 9.0real);
+ 1065:     assert(dg_hh(11) == dg_hh(10) + 1.0real / 10.0real);
+ 1066:     assert(dg_hh(12) == dg_hh(11) + 1.0real / 11.0real);
+ 1072: spec fn dg_dd(y: real, n: nat) -> real
+ 1073:     decreases n
+ 1078: spec fn dg_cc(n: nat) -> real
+ 1079:     decreases n
+ 1084: proof fn dg_dd_closed(y: real, n: nat)
+ 1085:     ensures dg_dd(y, n) == (n as real) * y + 0.5real * ((n as real) * (n as real)) + 0.51real * (n as real),
+ 1086:     decreases n,
+ 1092:         assert(r * y == q * y + y) by (nonlinear_arith) requires r == q + 1.0real;
+ 1093:         assert(r * r == q * q + 2.0real * q + 1.0real) by (nonlinear_arith) requires r == q + 1.0real;
+ 1095:         assert(0.0real * y == 0.0real);
+ 1099: proof fn dg_dd_bounds(y: real, n: nat)
+ 1100:     requires 0.0real <= y, n <= 12, n > 0 ==> y + (n as real) <= 13.01real,
+ 1101:     ensures 0.0real <= dg_dd(y, n) <= 91.0real, dg_dd(y, n) <= 1.02real * ((n as real) * (y + (n as real))),
+ 1106:     assert(r * (y + r) == ry + rr) by (nonlinear_arith) requires ry == r * y, rr == r * r;
+ 1107:     assert(ry >= 0.0real) by (nonlinear_arith) requires ry == r * y, r >= 0.0real, y >= 0.0real;
+ 1109:         assert(rr >= r) by (nonlinear_arith) requires rr == r * r, r >= 1.0real;
+ 1110:         assert(ry <= 13.01real * r - rr) by (nonlinear_arith) requires ry == r * y, rr == r * r, y + r <= 13.01real, r >= 1.0real;
+ 1111:         assert(rr >= 24.0real * r - 144.0real) by (nonlinear_arith) requires rr == r * r;
+ 1115: proof fn dg_cc_bounds(n: nat)
+ 1116:     requires n <= 12,
+ 1117:     ensures 0.0real <= dg_cc(n) <= 40.0real,
+ 1120:     assert(dg_cc(0) == 0.0real && dg_cc(1) == 0.02real);
+ 1121:     assert(dg_cc(2) == dg_cc(1) + dg_hh(2) + 1.0real / 1.0real + 1.04real);
+ 1122:     assert(dg_cc(3) == dg_cc(2) + dg_hh(3) + 1.0real / 2.0real + 1.04real);
+ 1123:     assert(dg_cc(4) == dg_cc(3) + dg_hh(4) + 1.0real / 3.0real + 1.04real);
+ 1124:     assert(dg_cc(5) == dg_cc(4) + dg_hh(5) + 1.0real / 4.0real + 1.04real);
+ 1125:     assert(dg_cc(6) == dg_cc(5) + dg_hh(6) + 1.0real / 5.0real + 1.04real);
+ 1126:     assert(dg_cc(7) == dg_cc(6) + dg_hh(7) + 1.0real / 6.0real + 1.04real);
+ 1127:     assert(dg_cc(8) == dg_cc(7) + dg_hh(8) + 1.0real / 7.0real + 1.04real);
+ 1128:     assert(dg_cc(9) == dg_cc(8) + dg_hh(9) + 1.0real / 8.0real + 1.04real);
+ 1129:     assert(dg_cc(10) == dg_cc(9) + dg_hh(10) + 1.0real / 9.0real + 1.04real);
+ 1130:     assert(dg_cc(11) == dg_cc(10) + dg_hh(11) + 1.0real / 10.0real + 1.04real);
+ 1131:     assert(dg_cc(12) == dg_cc(11) + dg_hh(12) + 1.0real / 11.0real + 1.04real);
+ 1135: spec fn dg_ee(y: real, n: nat) -> real {
+ 1139: spec fn dg_state(y: real, n: nat, z: f64, res: f64) -> bool {
+ 1147: proof fn dg_step_z(y: real, n: nat, z: f64, res: f64)
+ 1148:     requires dg_state(y, n, z, res), fval(z) < 12.0real,
+ 1149:     ensures n < 12, fin(fadd(z, 1.0f64)), ((n + 1) as real) <= fval(fadd(z, 1.0f64)) <= 13.0real, y + ((n + 1) as real) <= 13.01real,
+ 1156:     assert(0.0real <= d * u <= 0.01real) by (nonlinear_arith) requires 0.0real <= d <= 91.0real, 0.0real < u <= 0.000000000000001real;
+ 1162:     assert(u * z1 <= u * c) by (nonlinear_arith) requires z1 <= c, u > 0.0real;
+ 1163:     assert(d * u + u * c == (d + c) * u) by (nonlinear_arith);
+ 1164:     assert(dg_dd(y, n + 1) == d + c);
+ 1167: proof fn dg_step_res(y: real, n: nat, z: f64, res: f64)
+ 1168:     requires dg_state(y, n, z, res), fval(z) < 12.0real,
+ 1169:     ensures fin(fdiv(1.0f64, z)), fin(fsub(res, fdiv(1.0f64, z))),
+ 1181:     assert(1.0real / 0.0000001real == 10000000.0real);
+ 1186:         assert(d * u == 0.0real) by (nonlinear_arith) requires d == 0.0real;
+ 1187:         assert(zv == y);
+ 1188:         assert(1.0real / zv <= g);
+ 1189:         assert(rabs(1.0real / zv - 1.0real / w) <= k * u);
+ 1193:         assert(0.0real < 1.0real / r <= 1.0real) by (nonlinear_arith) requires r >= 1.0real;
+ 1197:         assert(rw <= zw) by (nonlinear_arith) requires rw == r * w, zw == zv * w, r <= zv, w > 0.0real;
+ 1198:         assert(d * u <= (1.02real * rw) * u) by (nonlinear_arith) requires d <= 1.02real * rw, u > 0.0real;
+ 1199:         assert((1.02real * rw) * u <= c * zw) by (nonlinear_arith) requires c == 1.02real * u, rw <= zw, u > 0.0real;
+ 1203:     assert(1.0real / zv >= 0.01real) by (nonlinear_arith) requires 0.0real < zv < 12.0real;
+ 1204:     assert(u * u <= 0.001real) by (nonlinear_arith) requires 0.0real < u <= 0.000000000000001real;
+ 1208:     assert(u * iz <= u * g) by (nonlinear_arith) requires iz <= g, u > 0.0real;
+ 1213:     assert(s1 == s + 1.0real / w);
+ 1216:     assert(1.0real * p == p);
+ 1217:     assert(np <= 12.0real * p && np >= 0.0real) by (nonlinear_arith) requires np == ((n + 1) as real) * p, n < 12, p > 0.0real;
+ 1218:     assert(0.0real <= e * u <= 0.001real) by (nonlinear_arith) requires 0.0real <= e <= 1000000000.0real, 0.0real < u <= 0.000000000000001real;
+ 1219:     assert(u * g <= 0.001real) by (nonlinear_arith) requires 0.0real <= g <= 10000000.0real, 0.0real < u <= 0.000000000000001real;
+ 1222:     assert(rabs(q - iz) <= u * iz);
+ 1223:     assert(rabs(-rv - s) <= e * u);
+ 1224:     assert(rabs(iz - 1.0real / w) <= k * u);
+ 1225:     assert(m <= s1 + 0.01real);
+ 1228:     assert(u * m <= u * m1) by (nonlinear_arith) requires m <= m1, u > 0.0real;
+ 1230:     assert(((n + 2) as real) * p == np + p) by (nonlinear_arith) requires np == ((n + 1) as real) * p;
+ 1231:     assert(e1 == dg_ee(y, n + 1));
+ 1232:     assert(dg_cc(1) == 0.02real && dg_hh(1) == 0.0real);
+ 1233:     assert(e + g + k + m1 <= e1);
+ 1234:     assert(e * u + u * g + k * u + u * m1 <= e1 * u) by (nonlinear_arith) requires e + g + k + m1 <= e1, u > 0.0real;
+ 1237: proof fn dg_step(y: real, n: nat, z: f64, res: f64)
+ 1238:     requires dg_state(y, n, z, res), fval(z) < 12.0real,
+ 1239:     ensures dg_state(y, n + 1, fadd(z, 1.0f64), fsub(res, fdiv(1.0f64, z))), n < 12, fin(fdiv(1.0f64, z)),
+ 1246: spec fn dg_loop_inv(y: f64, n: nat, z: f64, res: f64) -> bool {
+ 1250: proof fn dg_loop_start(y: f64)
+ 1251:     requires cmp_lt(0.000001f64, y),
+ 1252:     ensures dg_loop_inv(y, 0, y, 0.0f64),
+ 1259:         assert(0.0real * U() == 0.0real);
+ 1263: proof fn dg_loop_step(y: f64, n: nat, z: f64, res: f64)
+ 1264:     requires dg_loop_inv(y, n, z, res), cmp_lt(z, 12.0f64),
+ 1265:     ensures dg_loop_inv(y, n + 1, fadd(z, 1.0f64), fsub(res, fdiv(1.0f64, z))), n < 12,
+ 1273: proof fn dg_loop_end(y: f64, n: nat, z: f64, res: f64)
+ 1274:     requires dg_loop_inv(y, n, z, res), !cmp_lt(z, 12.0f64),
+ 1275:     ensures cmp_le(12.0f64, z), dg_main(y, z, vdg_finish(res, z)),
+ 1285:         assert(rabs(-fval(res) - s) <= e * U()) by { assert(0.0real * U() == 0.0real); }
+ 1291:         assert(d * U() <= 95.0real * U()) by (nonlinear_arith) requires d <= 91.0real, U() > 0.0real;
+ 1294:         assert(((n + 1) as real) * p <= 13.0real * p) by (nonlinear_arith) requires n <= 12, p > 0.0real;
+ 1295:         assert(e0 * U() <= e * U()) by (nonlinear_arith) requires e0 <= e, U() > 0.0real;
+ 1298:         assert(ap(0.5f64, 0.5real, 0.5real, 0.0real));
+ 1309: proof fn dg_flip_arg(x: f64)
+ 1310:     requires cmp_lt(x, 0.0f64), !(isinf(x) && neg(x)),
+ 1311:     ensures fin(fsub(1.0f64, x)), fval(fsub(1.0f64, x)) >= 1.0real, !vdg_special(fsub(1.0f64, x)),
+ 1321: proof fn dg_pi()
+ 1322:     ensures
+ 1323:         forall|a: f64| #[trigger] vstd::float::FloatBitsProperties::to_bits_spec(&a) == 0x4009_21fb_5444_2d18u64 ==> a == vdg_pi(),
+ 1324:         forall|a: f64| #[trigger] vstd::float::FloatBitsProperties::to_bits_spec(&a) == 0xfff0_0000_0000_0000u64 ==> a == vdg_neg_inf() && isinf(a) && neg(a) && !isnan(a),
+ 1330: proof fn dg_special(x: f64)
+ 1331:     requires vdg_special(x),
+ 1332:     ensures vdg_shifted(vdg_arg(x), vdg_arg(x)), vdg_result(x, vdg(x)) == vdg(x),
+ 1339: proof fn dg_reflected(x: f64)
+ 1340:     requires cmp_lt(x, 0.0f64), !vdg_special(x),
+ 1341:     ensures
+ 1343:         forall|s: f64| #[trigger] vdg_result(fsub(1.0f64, x), s) == s && vdg_result(x, s) == fadd(s, vdg_reflect(x)),
+ 1344:         forall|a: f64| #[trigger] canon(a) == fsub(1.0f64, x) ==> a == fsub(1.0f64, x),
+ 1350: proof fn dg_reflect_eq(x: f64)
+ 1351:     ensures forall|np: f64, m: f64, t: f64, q: f64| canon(np) == fneg(vdg_pi()) && canon(m) == fmul(np, x) && canon(t) == #[trigger] ftan(m)
+ 1358: proof fn dg_loop_done(x: f64, n: nat, z: f64, res: f64)
+ 1359:     requires dg_loop_inv(x, n, z, res), !cmp_lt(z, 12.0f64), !vdg_special(x), !cmp_lt(x, 0.0f64),
+ 1360:     ensures cmp_le(12.0f64, z), dg_main(x, z, vdg_finish(res, z)), vdg_arg(x) == x,
+ 1404:         assert!(gamma(f64::NAN).is_nan());
+ 1523:         assert!(super::ln_gamma(f64::NAN).is_nan());
+ 1638:         assert!(gamma_lr(f64::NAN, f64::NAN).is_nan());
+ 1764:         assert!(super::checked_gamma_lr(-1.0, 1.0).is_err());
+ 1769:         assert!(super::checked_gamma_lr(f64::INFINITY, 1.0).is_err());
+ 1774:         assert!(super::checked_gamma_lr(1.0, -1.0).is_err());
+ 1779:         assert!(super::checked_gamma_lr(1.0, f64::INFINITY).is_err());
+ 1784:         assert!(gamma_li(f64::NAN, f64::NAN).is_nan());
+ 1873:         assert!(super::checked_gamma_li(-1.0, 1.0).is_err());
+ 1878:         assert!(super::checked_gamma_li(f64::INFINITY, 1.0).is_err());
+ 1883:         assert!(super::checked_gamma_li(1.0, -1.0).is_err());
+ 1888:         assert!(super::checked_gamma_li(1.0, f64::INFINITY).is_err());
+ 1894:         assert!(gamma_ur(f64::NAN, f64::NAN).is_nan());
+ 2023:         assert!(super::checked_gamma_ur(-1.0, 1.0).is_err());
+ 2028:         assert!(super::checked_gamma_ur(f64::INFINITY, 1.0).is_err());
+ 2033:         assert!(super::checked_gamma_ur(1.0, -1.0).is_err());
+ 2038:         assert!(super::checked_gamma_ur(1.0, f64::INFINITY).is_err());
+ 2043:         assert!(gamma_ui(f64::NAN, f64::NAN).is_nan());
+ 2132:         assert!(super::checked_gamma_ui(-1.0, 1.0).is_err());
+ 2137:         assert!(super::checked_gamma_ui(f64::INFINITY, 1.0).is_err());
+ 2142:         assert!(super::checked_gamma_ui(1.0, -1.0).is_err());
+ 2147:         assert!(super::checked_gamma_ui(1.0, f64::INFINITY).is_err());
+ 2153:         assert!(super::digamma(f64::NAN).is_nan());
+ 2238:         assert!(super::digamma(-1.0 + 5e-10).is_finite());
+ 2243:         assert!(super::inv_digamma(f64::NAN).is_nan());

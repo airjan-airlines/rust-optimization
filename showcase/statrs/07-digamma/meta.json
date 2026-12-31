@@ -1,0 +1,33 @@
+{
+  "target": "digamma",
+  "speedup": 1.249,
+  "worst": 1.24,
+  "origNs": 848.5513,
+  "candNs": 675.1609,
+  "proofScope": "all-inputs",
+  "trustedSpecs": [],
+  "blackBoxes": [],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [
+    {
+      "bound": "exists | z : f64 | (if vdg_special (x) || cmp_le (12.0f64 , vdg_arg (x)) { same (z , vdg_arg (x)) } else { rabs (fval (z) - (25 as real) / (2 as real)) <= (1 as real) / (2 as real) && fin (z) }) && # [trigger] vdg_shifted (vdg_arg (x) , z) && exists | s : f64 | (if vdg_special (x) { same (s , vdg (x)) } else if fin (fln (z)) { rabs (fval (s) - vdg_real (vdg_arg (x) , z)) <= vdg_err (vdg_arg (x) , z) && fin (s) } else { same (s , fln (z)) }) && same (r , # [trigger] vdg_result (x , s))",
+      "fn": "digamma",
+      "output": "r"
+    }
+  ],
+  "changed": [
+    "function::gamma::fn digamma",
+    "function::gamma::fn digamma_pos",
+    "function::gamma::fn digamma_tail",
+    "function::gamma::fn recip_sum4"
+  ],
+  "exposed": [
+    "digamma"
+  ],
+  "commit": "79a3cc6",
+  "run": "20261231-044133-region-statrs-stacked-statrs-gs72",
+  "tdir": "t1",
+  "file": "src/function/gamma.rs"
+}

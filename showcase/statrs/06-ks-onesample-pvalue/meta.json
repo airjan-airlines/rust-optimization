@@ -1,0 +1,30 @@
+{
+  "target": "onesample_birnbaum_tingey_onesided_pvalue",
+  "speedup": 1.502,
+  "worst": 1.364,
+  "origNs": 11236.3281,
+  "candNs": 7391.1133,
+  "proofScope": "conditional",
+  "trustedSpecs": [
+    "Option::map_or",
+    "Option::map_or_else"
+  ],
+  "blackBoxes": [
+    "ln_factorial"
+  ],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [],
+  "changed": [
+    "stats_tests::ks_test::fn ln_factorial_table",
+    "stats_tests::ks_test::fn onesample_birnbaum_tingey_onesided_pvalue"
+  ],
+  "exposed": [
+    "onesample_birnbaum_tingey_onesided_pvalue"
+  ],
+  "commit": "55ca899",
+  "run": "20261229-232002-region-statrs-stacked-statrs-0ydv",
+  "tdir": "t3",
+  "file": "src/stats_tests/ks_test.rs"
+}

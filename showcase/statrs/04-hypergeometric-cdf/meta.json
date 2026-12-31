@@ -1,0 +1,33 @@
+{
+  "target": "Hypergeometric::cdf",
+  "speedup": 1.955,
+  "worst": 1.899,
+  "origNs": 1726.6436,
+  "candNs": 883.1277,
+  "proofScope": "conditional",
+  "trustedSpecs": [
+    "Option::map_or",
+    "Option::map_or_else"
+  ],
+  "blackBoxes": [
+    "ln_factorial"
+  ],
+  "ieeeModel": [
+    "f64"
+  ],
+  "floatBounds": [],
+  "changed": [
+    "distribution::hypergeometric::impl DiscreteCDF < u64 , f64 > for Hypergeometric fn cdf",
+    "distribution::hypergeometric::impl Hypergeometric fn sum_terms",
+    "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn ln_binomial",
+    "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn ln_factorial",
+    "distribution::hypergeometric::impl< const SLOTS : usize > LnFactorialCache < SLOTS > fn new"
+  ],
+  "exposed": [
+    "Hypergeometric::cdf"
+  ],
+  "commit": "35073d7",
+  "run": "20261230-002009-region-statrs-stacked-statrs-1ipp",
+  "tdir": "t2",
+  "file": "src/distribution/hypergeometric.rs"
+}

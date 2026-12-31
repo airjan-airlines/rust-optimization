@@ -1,0 +1,107 @@
+  163: pub open spec fn mwu_k(n1: int, n2: int) -> int { if n1 <= n2 { n1 } else { n2 } }
+  166: pub open spec fn mwu_binom(m: nat, k: nat) -> nat
+  167:     decreases m
+  176: pub open spec fn mwu_hits(u: f64, lo: int, n: int, k: nat, base: int) -> nat
+  177:     decreases n - lo
+  186: pub open spec fn mwu_count(u: f64, n1: int, n2: int) -> nat {
+  192: pub open spec fn mwu_total(n1: int, n2: int) -> nat {
+  198: pub open spec fn mwu_pvalue(u: f64, n1: int, n2: int) -> f64 {
+  204: spec fn mwu_ways(all: bool, u: f64, lo: int, n: int, k: int, base: int) -> nat {
+  209: spec fn mwu_psum(s: Seq<usize>, j: int) -> int
+  210:     decreases j
+  216: spec fn mwu_leaf(all: bool, u: f64, n: int, k: int, s: Seq<usize>, b0: int) -> nat {
+  221: spec fn mwu_after(all: bool, u: f64, n: int, k: int, s: Seq<usize>, b0: int, j: int) -> nat
+  222:     decreases k - j
+  228: proof fn lemma_binom_zero(m: nat, k: nat)
+  229:     requires m < k,
+  230:     ensures mwu_binom(m, k) == 0,
+  231:     decreases m,
+  236: proof fn lemma_hits_zero(u: f64, lo: int, n: int, k: nat, base: int)
+  237:     requires n - lo < k, k >= 1,
+  238:     ensures mwu_hits(u, lo, n, k, base) == 0,
+  239:     decreases n - lo,
+  248: proof fn lemma_binom_lower(k: nat, m: nat)
+  249:     requires k >= 1,
+  250:     ensures mwu_binom(k + m, k) >= k * m + 1,
+  251:     decreases k + m,
+  253:     assert(mwu_binom(k + m, k) == mwu_binom((k + m - 1) as nat, (k - 1) as nat) + mwu_binom((k + m - 1) as nat, k));
+  256:         assert(k * m == 0) by (nonlinear_arith) requires m == 0;
+  257:         assert((k - 1) * m == 0) by (nonlinear_arith) requires m == 0;
+  260:         assert((k + (m - 1) as nat) as nat == (k + m - 1) as nat);
+  261:         assert(k * (m - 1) + 1 >= m) by (nonlinear_arith) requires k >= 1, m >= 1;
+  264:             assert(((k - 1) as nat + m) as nat == (k + m - 1) as nat);
+  265:             assert((k - 1) * m + m == k * m) by (nonlinear_arith);
+  267:             assert(k * m == m) by (nonlinear_arith) requires k == 1;
+  273: proof fn lemma_after_consecutive(all: bool, u: f64, n: int, k: int, s: Seq<usize>, b0: int, j: int, lo: int)
+  274:     requires
+  277:         forall|x: int| j <= x < k ==> #[trigger] s[x] == lo + (x - j),
+  278:     ensures
+  280:     decreases k - j,
+  283:         assert(s[j] == lo);
+  285:         assert(mwu_psum(s, j + 1) == mwu_psum(s, j) + lo);
+  286:         assert((n - lo - 1) as nat == (n - (lo + 1)) as nat);
+  291: proof fn lemma_after_max(all: bool, u: f64, n: int, k: int, s: Seq<usize>, b0: int, j: int)
+  292:     requires
+  294:         forall|x: int| j <= x < k ==> #[trigger] s[x] == x + n - k,
+  295:     ensures mwu_after(all, u, n, k, s, b0, j) == 0,
+  296:     decreases k - j,
+  300:         assert(s[j] == j + n - k);
+  306: proof fn lemma_psum_same(s: Seq<usize>, t: Seq<usize>, j: int)
+  307:     requires forall|x: int| 0 <= x < j ==> #[trigger] s[x] == t[x],
+  308:     ensures mwu_psum(s, j) == mwu_psum(t, j),
+  309:     decreases j,
+  311:     if j > 0 { lemma_psum_same(s, t, j - 1); assert(s[j - 1] == t[j - 1]); }
+  314: proof fn lemma_after_prefix(all: bool, u: f64, n: int, k: int, s: Seq<usize>, t: Seq<usize>, b0: int, i: int, j: int)
+  315:     requires
+  317:         forall|x: int| 0 <= x < i ==> #[trigger] s[x] == t[x],
+  319:     ensures
+  321:     decreases i - j,
+  326:         assert(s[j] == t[j]);
+  331: proof fn lemma_next(all: bool, u: f64, n: int, k: int, s: Seq<usize>, t: Seq<usize>, b0: int, i: int)
+  332:     requires
+  335:         forall|x: int| i < x < k ==> #[trigger] s[x] == x + n - k,
+  336:         forall|x: int| 0 <= x < i ==> #[trigger] t[x] == s[x],
+  337:         forall|x: int| i <= x < k ==> #[trigger] t[x] == s[i] + 1 + (x - i),
+  338:     ensures
+  347: proof fn lemma_psum_bounds(s: Seq<usize>, n: int, k: int, j: int)
+  348:     requires
+  350:         forall|x: int| 0 <= x < k ==> x <= #[trigger] s[x] <= x + n - k,
+  351:     ensures
+  353:     decreases j,
+  357:         assert(j - 1 <= s[j - 1] <= j - 1 + n - k);
+  358:         assert(j * (j - 1) == (j - 1) * (j - 2) + 2 * (j - 1)) by (nonlinear_arith);
+  359:         assert(j * (n - k) == (j - 1) * (n - k) + (n - k)) by (nonlinear_arith);
+  361:         assert(j * (j - 1) == 0 && j * (n - k) == 0) by (nonlinear_arith) requires j == 0;
+  365: proof fn lemma_sum_is_psum(s: Seq<usize>, j: int)
+  366:     requires 0 <= j <= s.len(),
+  367:     ensures s.take(j).fold_left(0int, |sum: int, value: usize| sum + value) == mwu_psum(s, j),
+  368:     decreases j,
+  372:         assert(s.take(j).drop_last() =~= s.take(j - 1));
+  373:         assert(s.take(j).last() == s[j - 1]);
+  378:     requires
+  382:     ensures
+  390:         assert(gk * gm + 1 >= gk + gm) by (nonlinear_arith) requires gk >= 1, gm >= 1;
+  391:         assert(gk * gk <= gk * gm) by (nonlinear_arith) requires 1 <= gk <= gm;
+  392:         assert(gk <= 46340) by (nonlinear_arith) requires gk * gk <= 0x7fff_ffff, gk >= 0;
+  393:         assert(gk * (gk + 1) == gk * gk + gk) by (nonlinear_arith);
+  394:         assert(gk * (gk - 1) == gk * gk - gk) by (nonlinear_arith);
+  406:         assert(forall|x: int| 0 <= x < n ==> #[trigger] a@[x] == x);
+  416:         invariant
+  423:             forall|x: int| 0 <= x < k ==> x <= #[trigger] a@[x] <= x + n - k,
+  425:         ensures
+  428:         decreases gt - total,
+  433:             assert(a@.subrange(0, k as int) =~= a@.take(k as int));
+  434:             assert(a@.take(k as int).as_ref().unref() =~= a@.take(k as int));
+  435:             assert(gk * (n - k) == gk * gm) by (nonlinear_arith) requires n - k == gm;
+  436:             assert(mwu_leaf(true, u, n as int, k as int, a@, b0) == 1);
+  455:                 forall|x: int| i <= x < k ==> #[trigger] a@[x] == x + n - k,
+  456:             invariant
+  458:             ensures
+  460:                 forall|x: int| i < x < k ==> #[trigger] a@[x] == x + n - k,
+  462:             decreases i,
+  482:             invariant
+  485:                 forall|x: int| 0 <= x < i ==> #[trigger] a@[x] == s[x],
+  486:                 forall|x: int| i <= x < j ==> #[trigger] a@[x] == s[i as int] + 1 + (x - i),
+  493:             assert(i <= s[i as int]);
+  494:             assert forall|x: int| 0 <= x < k implies x <= #[trigger] a@[x] <= x + n - k by {
+  495:                 if x < i { assert(a@[x] == s[x]); }
