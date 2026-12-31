@@ -268,7 +268,7 @@ def is_transient(r: dict) -> bool:
     return not CC_FATAL.search(err) and bool(CC_TRANSIENT.search(err))
 
 
-CC_FATAL = re.compile(r"usage limit|limit reached|rate.?limit|not logged in|please run /login|invalid api key|credit balance", re.I)
+CC_FATAL = re.compile(r"usage limit|limit reached|usage_limit|hit your [\w-]+ limit|out of usage|rate.?limit|not logged in|please run /login|invalid api key|credit balance", re.I)
 
 
 def run_claude_code(
